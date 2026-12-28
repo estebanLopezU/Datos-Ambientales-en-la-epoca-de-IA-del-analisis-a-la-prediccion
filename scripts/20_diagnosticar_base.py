@@ -2,8 +2,9 @@
 """Diagnostica que fechas quedaron en la base por estacion."""
 import os
 import sys
+from pathlib import Path
 
-sys.path.insert(0, r"C:\Users\esteb\OneDrive\Desktop\Est Campus Unal")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import django
 

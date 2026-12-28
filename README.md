@@ -17,8 +17,9 @@ Lo que hace:
 
 ## Requisitos
 
-- Python 3.12 y el entorno virtual `C:\Users\esteb\entornos_venv\est_campus`
-  (vive fuera de OneDrive a proposito).
+- Python 3.12. El entorno virtual vive en `%USERPROFILE%\entornos_venv\est_campus`
+  (fuera de OneDrive a proposito) y los scripts lo crean solos la primera vez.
+  Para usar otra carpeta: `$env:ESTCAMPUS_VENV`.
 - Windows PowerShell.
 
 ## Puesta en marcha
@@ -31,7 +32,8 @@ python manage.py runserver 0.0.0.0:5000
 
 > Puerto unico `5000` en `0.0.0.0` (la consola Ambient solo reporta ahi).
 > No usar `8000` ni `127.0.0.1`: dejan zombies y la consola no llega.
-> Arranque rapido: `.\scripts\05_arrancar_servidor.ps1` (mata zombies y arranca).
+> Arranque rapido: `.\scripts\05_arrancar_servidor.ps1` (crea el entorno si falta,
+> mata zombies y arranca). Las rutas se detectan solas en cada PC.
 
 Abrir http://127.0.0.1:5000/ en el navegador. La base ya viene con todo el
 historico cargado; si se quiere recargar (o cargar solo un tramo):
@@ -50,13 +52,13 @@ pelean (sincroniza el archivo mientras Django escribe: riesgo de
 `database is locked` o corrupción). Para moverla:
 
 ```powershell
-# 1. Cierra el servidor. 2. Mueve la base. 3. Define la variable:
-Move-Item db.sqlite3 C:\Datos\est_campus\db.sqlite3
-$env:ESTCAMPUS_DB_PATH = "C:\Datos\est_campus\db.sqlite3"
-python manage.py check   # confirma que arranca con la nueva ruta
+# Cierra el servidor y mueve la base a la carpeta que se detecta sola:
+New-Item -ItemType Directory -Force "$env:USERPROFILE\Datos\est_campus" | Out-Null
+Move-Item db.sqlite3 "$env:USERPROFILE\Datos\est_campus\db.sqlite3"
 ```
 
-Sin la variable se usa `db.sqlite3` junto al proyecto (como hasta ahora).
+Orden de busqueda (`est_campus/rutas.py`): variable `ESTCAMPUS_DB_PATH`,
+`db.sqlite3` junto al proyecto y `%USERPROFILE%\Datos\est_campus\db.sqlite3`.
 `db.sqlite3`, `db_vercel.sqlite3`, `logs/` y `tmp/` están en `.gitignore`.
 
 ### Respaldo del historico completo (GitHub Releases)
@@ -398,7 +400,7 @@ Write-Host "=== Sincronización completada ===" -ForegroundColor Cyan
    - Desactivador: Diario.
    - Accion: Iniciar un programa.
    - Programa: `powershell.exe`
-   - Argumentos: `-ExecutionPolicy Bypass -File "C:\Users\esteb\OneDrive\Desktop\Est Campus Unal\scripts\sync_db_vercel.ps1"`
+   - Argumentos: `-ExecutionPolicy Bypass -File "<carpeta del proyecto>\scripts\sync_db_vercel.ps1"`
 3. En **Propiedades de la tarea**:
    - Pestaña **Desactivadores** -> Editar -> **Repetir tarea cada**: 30 minutos, durante: Indefinidamente.
    - Pestaña **Condiciones** -> Desmarcar "Iniciar la tarea solo si el equipo esta conectado a la corriente" (para portatil).

@@ -2,8 +2,9 @@
 """Verifica que el README quede sano: orden, sin duplicados, UTF-8 limpio."""
 import io
 import sys
+from pathlib import Path
 
-p = r"C:\Users\esteb\OneDrive\Desktop\Est Campus Unal\Excel_Organizado\README.md"
+p = str(Path(__file__).resolve().parents[1] / "Excel_Organizado" / "README.md")
 s = io.open(p, encoding="utf-8").read()
 lineas = s.split("\n")
 

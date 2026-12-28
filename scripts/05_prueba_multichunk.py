@@ -12,8 +12,9 @@ import shutil
 import numpy as np
 import pandas as pd
 import openpyxl
+from pathlib import Path
 
-BASE = r"C:\Users\esteb\OneDrive\Desktop\Est Campus Unal"
+BASE = str(Path(__file__).resolve().parents[1])
 PRU = os.path.join(BASE, "_prueba_multichunk")
 DATOS = os.path.join(PRU, "Est_Datos")
 SALIDA = os.path.join(PRU, "Excel_Organizado")

@@ -26,7 +26,10 @@ import time
 from datetime import datetime, timedelta, timezone
 
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SRC = os.path.join(BASE, "db.sqlite3")
+sys.path.insert(0, BASE)
+from est_campus.rutas import ruta_db_local  # noqa: E402
+
+SRC = ruta_db_local()  # misma base que usa el servidor
 DST = os.path.join(BASE, "db_vercel.sqlite3")
 
 # Tablas que se copian COMPLETAS (todo menos lecturas historicas).
@@ -36,7 +39,7 @@ DIAS = int(sys.argv[1]) if len(sys.argv) > 1 else 90
 
 def main():
     if not os.path.exists(SRC):
-        sys.exit("no existe db.sqlite3")
+        sys.exit(f"no existe la base: {SRC}")
     t0 = time.time()
     src = sqlite3.connect(f"file:{SRC}?mode=ro", uri=True)
     cur = src.cursor()

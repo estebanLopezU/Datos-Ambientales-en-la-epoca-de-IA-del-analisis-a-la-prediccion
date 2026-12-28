@@ -1,6 +1,7 @@
-$venvPy = "C:\Users\esteb\entornos_venv\est_campus\Scripts\python.exe"
-$proyecto = "C:\Users\esteb\OneDrive\Desktop\Est Campus Unal"
+$ErrorActionPreference = "Stop"
+. "$PSScriptRoot\_rutas.ps1"
 Set-Location $proyecto
+New-Item -ItemType Directory -Force logs | Out-Null
 
 Write-Host "Arrancando servidor en segundo plano..." -ForegroundColor Green
 $proc = Start-Process -FilePath $venvPy -ArgumentList "manage.py runserver 0.0.0.0:5000" `

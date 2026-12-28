@@ -9,8 +9,9 @@ import re
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
-BASE = r"C:\Users\esteb\OneDrive\Desktop\Est Campus Unal"
+BASE = str(Path(__file__).resolve().parents[1])
 JS = os.path.join(BASE, "estaciones", "static", "js", "dashboard.js")
 CSS = os.path.join(BASE, "estaciones", "static", "css", "dashboard.css")
 HTML = os.path.join(BASE, "estaciones", "templates", "dashboard.html")
