@@ -3,8 +3,9 @@
 import pandas as pd
 import numpy as np
 import sys
+from pathlib import Path
 
-BASE = r"C:\Users\esteb\OneDrive\Desktop\Est Campus Unal\Est_Datos"
+BASE = str(Path(__file__).resolve().parents[1] / "Est_Datos")
 ARCHIVOS = {
     "La Nubia (24)": rf"{BASE}\24-La Nubia.csv",
     "Palogrande-Postgrados (29)": rf"{BASE}\29-Palogrande-Postgrados.csv",

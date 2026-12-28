@@ -12,6 +12,7 @@ Comprueba, con lectura de bajo consumo (read_only + XML):
 import sys
 import zipfile
 import openpyxl
+from pathlib import Path
 
 LIMITE = 1_048_576
 VARS = ["precipitacion", "temperatura", "humedad_relativa", "nivel", "caudal",
@@ -129,11 +130,10 @@ def validar(ruta, total_esperado):
 
 
 if __name__ == "__main__":
+    EXCEL = str(Path(__file__).resolve().parents[1] / "Excel_Organizado")
     CASOS = [
-        (r"C:\Users\esteb\OneDrive\Desktop\Est Campus Unal\Excel_Organizado"
-         r"\Estacion_24_La_Nubia.xlsx", 2_256_189),
-        (r"C:\Users\esteb\OneDrive\Desktop\Est Campus Unal\Excel_Organizado"
-         r"\Estacion_29_Palogrande_Postgrados.xlsx", 2_544_220),
+        (EXCEL + r"\Estacion_24_La_Nubia.xlsx", 2_256_189),
+        (EXCEL + r"\Estacion_29_Palogrande_Postgrados.xlsx", 2_544_220),
     ]
     for ruta, tot in CASOS:
         n_hojas, n_filas = validar(ruta, tot)

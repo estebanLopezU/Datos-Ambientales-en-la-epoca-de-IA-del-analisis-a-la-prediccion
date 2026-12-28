@@ -10,9 +10,10 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
-BASE = r"C:\Users\esteb\OneDrive\Desktop\Est Campus Unal"
-PY = r"C:\Users\esteb\entornos_venv\est_campus\Scripts\python.exe"
+BASE = str(Path(__file__).resolve().parents[1])
+PY = sys.executable  # el mismo Python con que se ejecuta este script
 PUERTO = 8765
 RAIZ = f"http://127.0.0.1:{PUERTO}"
 

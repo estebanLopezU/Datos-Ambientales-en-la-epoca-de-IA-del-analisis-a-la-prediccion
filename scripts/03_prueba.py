@@ -6,8 +6,9 @@ para validar exactamente el codigo de produccion.
 """
 import importlib.util
 import os
+from pathlib import Path
 
-BASE = r"C:\Users\esteb\OneDrive\Desktop\Est Campus Unal"
+BASE = str(Path(__file__).resolve().parents[1])
 ORIG = os.path.join(BASE, "Est_Datos", "24-La Nubia.csv")
 PRU = os.path.join(BASE, "_prueba")
 CSV_PRU = os.path.join(PRU, "24-La Nubia.csv")

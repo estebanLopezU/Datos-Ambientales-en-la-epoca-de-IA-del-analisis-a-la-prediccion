@@ -12,4 +12,4 @@ if ($proc) {
 
 # Arrancar el servidor
 Write-Host "Arrancando servidor..."
-& .\scripts\05_arrancar_servidor.ps1
+& "$PSScriptRoot\05_arrancar_servidor.ps1"

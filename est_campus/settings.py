@@ -13,6 +13,8 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 from pathlib import Path
 import os
 
+from est_campus.rutas import ruta_db_local
+
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -119,10 +121,10 @@ WSGI_APPLICATION = 'est_campus.wsgi.application'
 #   1. Cierra el servidor.
 #   2. Mueve db.sqlite3 a C:\Datos\est_campus\db.sqlite3 (ejemplo).
 #   3. Define $env:ESTCAMPUS_DB_PATH = "C:\Datos\est_campus\db.sqlite3".
-# Sin la variable, se usa el db.sqlite3 junto al proyecto (como hasta ahora).
-_DB_NOMBRE = os.environ.get('ESTCAMPUS_DB_PATH', '').strip() or str(
-    (BASE_DIR / 'db_vercel.sqlite3') if EN_VERCEL
-    else (BASE_DIR / 'db.sqlite3'))
+# Sin la variable, la ruta se detecta sola en cada PC (ver est_campus/rutas.py).
+_DB_NOMBRE = (
+    os.environ.get('ESTCAMPUS_DB_PATH', '').strip()
+    or (str(BASE_DIR / 'db_vercel.sqlite3') if EN_VERCEL else ruta_db_local()))
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.sqlite3',

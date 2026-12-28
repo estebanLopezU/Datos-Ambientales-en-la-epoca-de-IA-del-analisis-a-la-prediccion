@@ -5,14 +5,8 @@
 
 $ErrorActionPreference = "Stop"
 
-$venv = "C:\Users\esteb\entornos_venv\est_campus"
+. "$PSScriptRoot\_rutas.ps1"
 $activate = Join-Path $venv "Scripts\Activate.ps1"
-
-if (-not (Test-Path $activate)) {
-    Write-Host "No se encontro el entorno virtual en: $venv" -ForegroundColor Red
-    Write-Host "Crearlo con:  python -m venv $venv" -ForegroundColor Yellow
-    exit 1
-}
 
 & $activate
 

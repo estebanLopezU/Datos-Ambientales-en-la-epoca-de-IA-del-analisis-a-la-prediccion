@@ -2,9 +2,10 @@
 """Carga los historicos y verifica el resultado. Evita el escapado de PowerShell."""
 import subprocess
 import sys
+from pathlib import Path
 
-BASE = r"C:\Users\esteb\OneDrive\Desktop\Est Campus Unal"
-PY = r"C:\Users\esteb\entornos_venv\est_campus\Scripts\python.exe"
+BASE = str(Path(__file__).resolve().parents[1])
+PY = sys.executable  # el mismo Python con que se ejecuta este script
 
 
 def run(args, titulo):
@@ -22,7 +23,6 @@ rc = run(["manage.py", "cargar_historicos"], "CARGAR HISTORICOS")
 # Resumen de lo que quedo en la base.
 codigo = r'''
 import django, os, sys
-sys.path.insert(0, r"C:\Users\esteb\OneDrive\Desktop\Est Campus Unal")
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "est_campus.settings")
 django.setup()
 from estaciones.models import Estacion, Lectura

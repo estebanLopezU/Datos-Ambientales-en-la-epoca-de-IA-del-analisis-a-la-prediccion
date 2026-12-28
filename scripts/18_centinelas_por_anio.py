@@ -2,8 +2,9 @@
 """Verifica donde estan los centinelas por anio y si el tramo reciente es limpio."""
 import csv
 from collections import Counter
+from pathlib import Path
 
-BASE = r"C:\Users\esteb\OneDrive\Desktop\Est Campus Unal"
+BASE = str(Path(__file__).resolve().parents[1])
 RUTA = BASE + r"\Est_Datos\24-La Nubia.csv"
 
 tot = Counter()

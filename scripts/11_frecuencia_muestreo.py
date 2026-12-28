@@ -9,8 +9,9 @@ reciente para dimensionar el endpoint y la ventana de 24 horas.
 import csv
 from collections import Counter
 from datetime import datetime
+from pathlib import Path
 
-BASE = r"C:\Users\esteb\OneDrive\Desktop\Est Campus Unal\Est_Datos"
+BASE = str(Path(__file__).resolve().parents[1] / "Est_Datos")
 ARCHIVOS = [
     ("24 La Nubia", rf"{BASE}\24-La Nubia.csv"),
     ("29 Palogrande", rf"{BASE}\29-Palogrande-Postgrados.csv"),

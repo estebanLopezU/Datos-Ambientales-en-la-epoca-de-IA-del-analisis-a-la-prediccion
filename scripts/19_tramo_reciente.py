@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 """Verifica si el tramo sept-oct 2026 trae centinelas en ambas estaciones."""
 import csv
+from pathlib import Path
 
-BASE = r"C:\Users\esteb\OneDrive\Desktop\Est Campus Unal"
+BASE = str(Path(__file__).resolve().parents[1])
 ARCHIVOS = {
     24: BASE + r"\Est_Datos\24-La Nubia.csv",
     29: BASE + r"\Est_Datos\29-Palogrande-Postgrados.csv",

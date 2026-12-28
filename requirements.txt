@@ -1,5 +1,5 @@
 # Dependencias del proyecto Est Campus Unal
-# Entorno virtual: C:\Users\esteb\entornos_venv\est_campus
+# Entorno virtual: %USERPROFILE%\entornos_venv\est_campus (lo crea scripts\05_arrancar_servidor.ps1)
 # Instalar con:  python -m pip install -r requirements.txt
 #
 # El entorno virtual vive FUERA de OneDrive a proposito: un venv son miles de

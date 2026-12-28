@@ -16,8 +16,9 @@ import time
 import numpy as np
 import pandas as pd
 import xlsxwriter
+from pathlib import Path
 
-BASE = r"C:\Users\esteb\OneDrive\Desktop\Est Campus Unal"
+BASE = str(Path(__file__).resolve().parents[1])
 DATOS = os.path.join(BASE, "Est_Datos")
 SALIDA = os.path.join(BASE, "Excel_Organizado")
 LIMITE_FILAS_EXCEL = 1_048_576

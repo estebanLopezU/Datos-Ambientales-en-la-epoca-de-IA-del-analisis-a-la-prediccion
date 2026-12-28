@@ -4,8 +4,7 @@
 # Mata zombies python en 5000/8000 antes de arrancar para no duplicar.
 
 $ErrorActionPreference = "Stop"
-$venvPy = "C:\Users\esteb\entornos_venv\est_campus\Scripts\python.exe"
-$proyecto = Split-Path -Parent $PSScriptRoot
+. "$PSScriptRoot\_rutas.ps1"
 Set-Location $proyecto
 
 foreach ($p in @(5000, 8000)) {

@@ -3,7 +3,7 @@
 # Ejecutar periodicamente desde Task Scheduler de Windows
 
 $ErrorActionPreference = "Stop"
-$proyecto = Split-Path -Parent $PSScriptRoot
+. "$PSScriptRoot\_rutas.ps1"
 Set-Location $proyecto
 
 Write-Host "=== Sincronizando DB para Vercel ===" -ForegroundColor Cyan
@@ -11,7 +11,7 @@ Write-Host "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')" -ForegroundColor Gray
 
 # 1) Regenerar db_vercel.sqlite3 (ultimos 90 dias crudos + historia horaria)
 Write-Host "Regenerando db_vercel.sqlite3..." -ForegroundColor Yellow
-python scripts/crear_db_vercel.py 90
+& $venvPy scripts/crear_db_vercel.py 90
 if ($LASTEXITCODE -ne 0) {
     Write-Host "ERROR al regenerar la DB" -ForegroundColor Red
     exit 1
