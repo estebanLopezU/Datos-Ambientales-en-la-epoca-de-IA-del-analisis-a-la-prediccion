@@ -62,7 +62,8 @@
   background: var(--panel); font-size: .9rem; cursor: pointer;
 }
 .historial-selectores select:disabled { opacity: .5; cursor: not-allowed; }
-.historial-migas { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; font-size: .9rem; }
+.historial-nivel { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 18px; margin-bottom: 12px; }
+.historial-migas { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: .9rem; }
 .historial-miga { background: none; border: 0; padding: 3px 2px; color: var(--primario); cursor: pointer; }
 .historial-miga:hover { text-decoration: underline; }
 .historial-miga.activa, .historial-miga:last-child { color: var(--texto); font-weight: 650; cursor: default; text-decoration: none; }
@@ -74,6 +75,8 @@
 .hist-leyenda-item i { width: 11px; height: 11px; border-radius: 3px; }
 .historial-avisos .aviso { margin: 12px 0 0; }
 .historial-resumen { display: flex; flex-wrap: wrap; gap: 6px 26px; margin: 18px 0 10px; font-size: .9rem; color: var(--texto-suave); }
+.hist-chip-nombre { flex-basis: 100%; color: var(--texto); font-weight: 650; }
+.hist-leyenda-item i.punteada { height: 0; width: 18px; border-radius: 0; border-top: 2px dashed; }
 .hist-chip strong { color: var(--texto); font-weight: 650; }
 .historial-pie { margin-top: 12px; max-width: 90ch; }
 .historial-cargando { padding: 18px; text-align: center; color: var(--texto-suave); }

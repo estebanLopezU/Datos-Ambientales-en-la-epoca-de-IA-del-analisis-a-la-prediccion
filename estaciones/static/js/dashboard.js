@@ -918,7 +918,8 @@ function initHistorial(bloque) {
 
   // Estado del drill-down de este bloque.
   bloque._hist = { anio: '', mes: '', dia: '', crudos: false,
-                   var: 'temperatura', filas: [], resumen: {} };
+                   var: 'temperatura', filas: [], resumen: {},
+                   comparar: '', otra: null, pedido: 0 };
 
   // Selector de variable de la grafica del historial.
   const selHist = bloque.querySelector('.js-hist-selector');
@@ -956,6 +957,13 @@ function initHistorial(bloque) {
     cargarHistorial(bloque);
   });
   btnCsv.addEventListener('click', () => exportarHistorialCsv(bloque));
+  const comparar = bloque.querySelector('.js-hist-comparar');
+  if (comparar) {
+    comparar.addEventListener('change', () => {
+      bloque._hist.comparar = comparar.checked ? comparar.value : '';
+      cargarHistorial(bloque);
+    });
+  }
 
   initClicHistorial(bloque);
   cargarHistorial(bloque);                     // primer nivel: anios
@@ -973,28 +981,62 @@ async function cargarHistorial(bloque) {
   if (h.anio && h.mes && h.dia) params.set('dia', h.dia);
   if (h.crudos) params.set('crudos', '1');
 
+  const pedido = ++h.pedido;
   tabla.innerHTML = '<p class="historial-cargando">cargando&hellip;</p>';
   try {
-    const r = await fetch(`${URL_HISTORIAL}?${params}`);
-    const d = await r.json();
+    const pedir = async () => (await fetch(`${URL_HISTORIAL}?${params}`)).json();
+    const propia = pedir();
+    let otra = null;
+    if (h.comparar) {
+      params.set('estacion', h.comparar);
+      otra = pedir().catch(() => ({ ok: false }));   // sin ella, se ve la propia
+    }
+    const d = await propia;
+    const c = await otra;
+    if (pedido !== h.pedido) return;         // ya se pidio otro periodo
     if (!d.ok) throw new Error(d.error || 'error');
     h.nivel = d.nivel;
+    h.otra = c && (c.ok ? { ...c, ...emparejar(d.filas, c.filas, d.nivel) } : { error: true });
     h.filas = d.filas;
     h.resumen = d.resumen || {};
     h.avisos = d.avisos || [];
     h.elegida = null;                        // fila cuyos numeros se muestran
 
     renderMigasHistorial(bloque, d);
-    renderResumenHistorial(bloque, h.resumen);
+    renderResumenHistorial(bloque);
     renderTablaHistorial(bloque, d);
     poblarSelectoresHistorial(bloque, d);
     renderGraficaHistorial(bloque);
   } catch (err) {
+    if (pedido !== h.pedido) return;
     tabla.innerHTML =
       '<p class="historial-cargando">no se pudo cargar el historial</p>';
     if (migas) migas.innerHTML = '';
   }
 }
+
+/* Pone cada fila de la otra estacion junto a la del mismo periodo.
+   En los datos crudos los relojes difieren: vale la mas cercana, a 3 min
+   como maximo. sobran: periodos que solo tiene la otra estacion. */
+function emparejar(filas, otras, nivel) {
+  if (nivel === 'crudos') {
+    const tiempos = otras.map(tiempoDe);
+    let j = 0;
+    return { pares: filas.map(f => {
+      const t = tiempoDe(f);
+      while (j + 1 < otras.length &&
+        Math.abs(tiempos[j + 1] - t) <= Math.abs(tiempos[j] - t)) j++;
+      return otras.length && Math.abs(tiempos[j] - t) <= 180000 ? otras[j] : null;
+    }), sobran: [] };
+  }
+  const porEtiqueta = new Map(otras.map(f => [f.etiqueta, f]));
+  const pares = filas.map(f => porEtiqueta.get(f.etiqueta) || null);
+  const propias = new Set(filas.map(f => f.etiqueta));
+  return { pares, sobran: otras.map(f => f.etiqueta).filter(e => !propias.has(e)) };
+}
+
+// La otra estacion, si se esta comparando y cargo bien.
+const otraDe = h => (h.otra && !h.otra.error ? h.otra : null);
 
 function renderMigasHistorial(bloque, d) {
   const migas = bloque.querySelector('.js-hist-migas');
@@ -1028,20 +1070,26 @@ function renderMigasHistorial(bloque, d) {
   });
 }
 
-function renderResumenHistorial(bloque, r) {
+function renderResumenHistorial(bloque) {
   const el = bloque.querySelector('.js-hist-resumen');
-  if (!el || !r) return;
-  const chips = [
+  if (!el) return;
+  const h = bloque._hist;
+  const chipsDe = r => [
     { t: 'Lecturas', v: r.n != null ? Number(r.n).toLocaleString('es-CO') : '--' },
     { t: 'T m&iacute;n', v: formatear(r.t_min, 1), cls: 'c-frio' },
     { t: 'T m&aacute;x', v: formatear(r.t_max, 1), cls: 'c-calor' },
     { t: 'Lluvia', v: formatear(r.lluvia, 1), suf: ' mm' },
     { t: 'V m&aacute;x', v: formatear(r.v_max, 1), suf: ' m/s' },
     { t: 'H prom', v: formatear(r.h_avg, 0), suf: ' %' },
-  ];
-  el.innerHTML = chips.map(c =>
+  ].map(c =>
     `<span class="hist-chip ${c.cls || ''}">${c.t}: ` +
     `<strong>${c.v}${c.suf || ''}</strong></span>`).join('');
+  const otra = otraDe(h);
+  const nombre = texto => `<span class="hist-chip-nombre">${texto}</span>`;
+  el.innerHTML = otra
+    ? nombre(bloque.dataset.nombre) + chipsDe(h.resumen) +
+      nombre(otra.nombre) + chipsDe(otra.resumen || {})
+    : chipsDe(h.resumen);
 }
 
 function renderTablaHistorial(bloque, d) {
@@ -1204,19 +1252,37 @@ function renderAvisosHistorial(bloque) {
   const el = bloque.querySelector('.js-hist-avisos');
   if (!el) return;
   const h = bloque._hist;
-  const textos = h.var === 'lluvia' ? [...(h.avisos || [])] : [];
-  if (h.nivel !== 'crudos') {
+  const textos = [];
+  const revisar = (filas, avisos, pre) => {
+    if (h.var === 'lluvia') textos.push(...(avisos || []).map(a => pre + a));
+    if (h.nivel === 'crudos') return;
     const campo = CAMPOS_HIST_CRUDOS[h.var];
     const pct = f => (f.faltan && f.faltan[campo]) || 0;
-    const vacios = h.filas.filter(f => pct(f) === 100).map(f => f.etiqueta);
-    const parciales = h.filas.filter(f => pct(f) > 0 && pct(f) < 100)
+    const vacios = filas.filter(f => pct(f) === 100).map(f => f.etiqueta);
+    const parciales = filas.filter(f => pct(f) > 0 && pct(f) < 100)
       .map(f => `${f.etiqueta} (falta ${pct(f)} %)`);
     if (vacios.length) {
-      textos.push('Datos no suministrados: ' + vacios.join(', ') + '.');
+      textos.push(pre + 'Datos no suministrados: ' + vacios.join(', ') + '.');
     }
     if (parciales.length) {
-      textos.push('Datos incompletos: ' + parciales.join(', ') + '.');
+      textos.push(pre + 'Datos incompletos: ' + parciales.join(', ') + '.');
     }
+  };
+  const otra = otraDe(h);
+  revisar(h.filas, h.avisos, otra ? bloque.dataset.nombre + ' \u2014 ' : '');
+  if (otra) {
+    const pre = otra.nombre + ' \u2014 ';
+    revisar(otra.filas, otra.avisos, pre);
+    const sin = h.filas.filter((f, i) => !otra.pares[i]).map(f => f.etiqueta);
+    if (h.nivel !== 'crudos' && sin.length) {
+      textos.push(pre + 'Sin lecturas en: ' + sin.join(', ') + '.');
+    }
+    if (otra.sobran.length) {
+      textos.push(pre + `Tiene datos de ${otra.sobran.join(', ')} que ` +
+        `${bloque.dataset.nombre} no tiene; no salen en la gr\u00e1fica.`);
+    }
+  } else if (h.otra) {
+    textos.push('No se pudieron cargar los datos de la otra estaci\u00f3n.');
   }
   el.replaceChildren(...textos.map(t => {
     const div = document.createElement('div');
@@ -1250,17 +1316,30 @@ function renderGraficaHistorial(bloque) {
       h.nivel === 'dia' ? String(f.dia) : f.hora);
     series = estilo.campos.map(c => h.filas.map(f => f[c]));
   }
+  // La otra estacion: solo su promedio (o su total de lluvia).
+  const otra = otraDe(h);
+  const campoOtra = h.nivel === 'crudos' ? CAMPOS_HIST_CRUDOS[h.var]
+    : estilo.campos.find(c => !/_(min|max)$/.test(c));
+  const serieOtra = otra && otra.pares.map(f => (f ? f[campoOtra] : null));
 
   if (titulo) {
-    titulo.innerHTML = `${estilo.titulo} &mdash; ${bloque.dataset.nombre}, ` +
+    titulo.innerHTML = `${estilo.titulo} &mdash; ${bloque.dataset.nombre}` +
+      `${otra ? ' y ' + otra.nombre : ''}, ` +
       descripcionPeriodoHistorial(h);
   }
   if (leyenda) {
-    leyenda.innerHTML = (estilo.leyenda || []).map(([txt, col]) =>
-      `<span class="hist-leyenda-item"><i style="background:${colores[col]}"></i>${txt}</span>`
-    ).join('');
+    // Al comparar, el maximo punteado se quita: se confundiria con la otra.
+    leyenda.innerHTML = estilo.leyenda
+      .filter(([, col]) => !(otra && col === 'maximo'))
+      .map(([txt, col]) => `<span class="hist-leyenda-item">` +
+        `<i style="background:${colores[col]}"></i>` +
+        `${otra ? bloque.dataset.nombre + ', ' : ''}${txt}</span>`)
+      .join('') + (otra ? `<span class="hist-leyenda-item">` +
+        (estilo.tipo === 'barras' ? `<i style="background:${colorComparacion()}"></i>`
+          : '<i class="punteada"></i>') +
+        `${otra.nombre}, ${estilo.leyenda[0][0]}</span>` : '');
   }
-  dibujarGraficaHistorial(lienzo, etiquetas, series, estilo);
+  dibujarGraficaHistorial(lienzo, etiquetas, series, estilo, serieOtra);
   renderAvisosHistorial(bloque);
   pintarEleccionHistorial(bloque);
 }
@@ -1283,7 +1362,7 @@ function trazarLineaHistorial(ctx, x, y, valores, n, color, ancho, punteada) {
   ctx.restore();
 }
 
-function dibujarGraficaHistorial(lienzo, etiquetas, series, estilo) {
+function dibujarGraficaHistorial(lienzo, etiquetas, series, estilo, otra) {
   const ctx = lienzo.getContext('2d');
   const dpr = window.devicePixelRatio || 1;
   const ancho = lienzo.clientWidth;
@@ -1308,7 +1387,9 @@ function dibujarGraficaHistorial(lienzo, etiquetas, series, estilo) {
   };
   if (!n) { sinDatos('sin lecturas en este per\u00edodo'); return; }
 
-  const presentes = series.flat().filter(v => v !== null && v !== undefined);
+  const visibles = otra && estilo.tipo === 'linea2' ? [series[0], otra]
+    : [...series, otra || []];
+  const presentes = visibles.flat().filter(hayValor);
   if (!presentes.length) { sinDatos('sin datos de ' + estilo.titulo); return; }
 
   let vmin = Math.min(...presentes);
@@ -1355,18 +1436,22 @@ function dibujarGraficaHistorial(lienzo, etiquetas, series, estilo) {
   }
 
   if (estilo.tipo === 'barras') {
-    const anchoBarra = Math.max(2, (w / n) * 0.72);
+    const grupos = otra ? 2 : 1;
+    const anchoBarra = Math.max(1.5, (w / n) * 0.72 / grupos);
     const y0 = Math.max(margen.arriba, Math.min(margen.arriba + h, y(0)));
-    for (let i = 0; i < n; i++) {
-      const v = series[0][i];
-      if (v === null || v === undefined) continue;
-      const py = y(v);
-      ctx.fillStyle = estilo.color;
-      barraRedonda(ctx, x(i) - anchoBarra / 2, Math.min(py, y0),
-        anchoBarra, Math.abs(y0 - py));
-    }
+    [[series[0], estilo.color], [otra || [], colorComparacion()]].forEach(([vals, color], k) => {
+      ctx.fillStyle = color;
+      vals.forEach((v, i) => {
+        if (!hayValor(v)) return;
+        const py = y(v);
+        barraRedonda(ctx, x(i) + (k - grupos / 2) * anchoBarra, Math.min(py, y0),
+          anchoBarra, Math.abs(y0 - py));
+      });
+    });
     return;
   }
+
+  if (otra) trazarLineaHistorial(ctx, x, y, otra, n, colorComparacion(), 1.5, true);
 
   if (estilo.tipo === 'banda' && series.length === 3) {
     const [mins, , maxs] = series;
@@ -1379,7 +1464,7 @@ function dibujarGraficaHistorial(lienzo, etiquetas, series, estilo) {
       if (!started) { ctx.moveTo(x(i), y(v)); started = true; }
       else ctx.lineTo(x(i), y(v));
     }
-    if (!started) { sinDatos('sin datos de ' + estilo.titulo); return; }
+    if (!started) return;                    // solo hay datos de la otra
     for (let i = n - 1; i >= 0; i--) {
       const v = mins[i];
       if (v === null || v === undefined) continue;
@@ -1393,7 +1478,7 @@ function dibujarGraficaHistorial(lienzo, etiquetas, series, estilo) {
   }
 
   if (estilo.tipo === 'linea2') {
-    trazarLineaHistorial(ctx, x, y, series[1], n, tinta('--texto-suave'), 1.5, true);
+    if (!otra) trazarLineaHistorial(ctx, x, y, series[1], n, tinta('--texto-suave'), 1.5, true);
     trazarLineaHistorial(ctx, x, y, series[0], n, estilo.color, 2, false);
     return;
   }
@@ -1412,7 +1497,7 @@ function dibujarGraficaHistorial(lienzo, etiquetas, series, estilo) {
     if (primero) { ctx.moveTo(px, py); primero = false; }
     else ctx.lineTo(px, py);
   }
-  if (firstX === null) { sinDatos('sin datos de ' + estilo.titulo); return; }
+  if (firstX === null) return;               // solo hay datos de la otra
   ctx.lineTo(lastX, margen.arriba + h);
   ctx.lineTo(firstX, margen.arriba + h);
   ctx.closePath();
@@ -1463,6 +1548,16 @@ function numerosHistorial(fila, nivel) {
   ];
 }
 
+// Los numeros de la fila i; al comparar, "La Nubia / Palogrande".
+function numerosComparados(h, i) {
+  const propios = numerosHistorial(h.filas[i], h.nivel);
+  const otra = otraDe(h);
+  if (!otra) return propios;
+  const ajenos = numerosHistorial(otra.pares[i] || {}, h.nivel);
+  return propios.map(([nombre, texto, variable], k) =>
+    [nombre, `${texto} / ${ajenos[k][1]}`, variable]);
+}
+
 function etiquetaFilaHistorial(h, i) {
   const fila = h.filas[i];
   const dia = () => `${h.dia} ${MESES_HIST[h.mes - 1]} ${h.anio}`;
@@ -1477,8 +1572,10 @@ function mostrarGloboHistorial(bloque, i) {
   const lienzo = bloque.querySelector('.js-hist-lienzo');
   const fila = hayValor(i) ? h.filas[i] : null;
   if (!fila) { colocarGlobo(lienzo, null, null); return; }
-  colocarGlobo(lienzo, lienzo._hist, i, etiquetaFilaHistorial(h, i),
-    numerosHistorial(fila, h.nivel)
+  const otra = otraDe(h);
+  colocarGlobo(lienzo, lienzo._hist, i, etiquetaFilaHistorial(h, i) +
+    (otra ? ` \u00b7 ${bloque.dataset.nombre} / ${otra.nombre}` : ''),
+    numerosComparados(h, i)
       .filter(([, , variable]) => variable === h.var)
       .map(([nombre, texto]) => `${nombre}: ${texto}`));
 }
@@ -1494,8 +1591,9 @@ function pintarEleccionHistorial(bloque) {
 
   const fila = hayValor(i) ? h.filas[i] : null;
   pintarPanelNumeros(detalle,
-    fila && `${bloque.dataset.nombre} \u00b7 ${etiquetaFilaHistorial(h, i)}`,
-    fila && numerosHistorial(fila, h.nivel),
+    fila && `${bloque.dataset.nombre}${otraDe(h) ? ' / ' + otraDe(h).nombre : ''} \u00b7 ` +
+      etiquetaFilaHistorial(h, i),
+    fila && numerosComparados(h, i),
     'Haz clic en la gr\u00e1fica o en una fila de la tabla para ver todos sus n\u00fameros.',
     () => elegirFilaHistorial(bloque, null));
 }

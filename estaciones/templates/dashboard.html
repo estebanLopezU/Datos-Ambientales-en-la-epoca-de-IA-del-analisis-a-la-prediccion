@@ -214,7 +214,15 @@
       </div>
 
       <!-- Migas de navegacion del drill-down -->
-      <div class="historial-migas js-hist-migas"></div>
+      <div class="historial-nivel">
+        <div class="historial-migas js-hist-migas"></div>
+        {% for otra in tarjetas %}{% if otra.ultima and otra.estacion.codigo != tarjeta.estacion.codigo %}
+        <label class="comparar">
+          <input type="checkbox" class="js-hist-comparar" value="{{ otra.estacion.codigo }}">
+          Comparar con {{ otra.estacion.nombre }}
+        </label>
+        {% endif %}{% endfor %}
+      </div>
 
       <!-- Grafica del periodo/nivel seleccionado -->
       <div class="historial-grafica">
