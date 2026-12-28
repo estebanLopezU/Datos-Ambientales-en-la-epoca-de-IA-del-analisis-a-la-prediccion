@@ -11,10 +11,12 @@ por estacion (y 5.400 si el demo va a 16 s). En crudo eso hace que el navegador
 se ponga lento, asi que se agrupa por minutos configurables.
 """
 import hashlib
+import logging
 import math
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
 
+from django.db import OperationalError
 from django.db.models import (Avg, CharField, Count, Max, Min, Sum)
 from django.db.models.expressions import RawSQL
 from django.http import JsonResponse
@@ -23,11 +25,16 @@ from django.utils import timezone
 from django.views.decorators.http import require_GET
 
 from .models import Estacion, Lectura
-from . import pronostico
+from . import pronostico, resumen
 from .calidad import filtro_sospechoso, motivos_sospecha
 from django.core.cache import cache
 
+log = logging.getLogger(__name__)
+
 VENTANA_HORAS = 24
+
+# Rangos de la grafica principal: dias -> minutos por punto.
+RANGOS_SERIE = {1: 10, 7: 60, 30: 180}
 
 # Las estaciones emiten cada 5 min: pasado este margen ya no estan "en vivo".
 UMBRAL_VIVO_MIN = 30
@@ -48,23 +55,6 @@ SERIES = {
 
 # Variables que se acumulan al agrupar (promediar la lluvia la reduce).
 SERIES_ACUMULADAS = ("precipitacion",)
-
-
-def _rango_24h():
-    """Devuelve (desde, hasta) en la zona horaria del proyecto."""
-    ahora = timezone.localtime()
-    return ahora - timedelta(hours=VENTANA_HORAS), ahora
-
-
-def _minutos_agrupacion(horas=VENTANA_HORAS, objetivo_puntos=150):
-    """
-    Minutos por punto para no saturar la grafica.
-
-    Con datos cada 5 min y 24 h (288 puntos) el paso es de 10 min: la grafica
-    queda en unos 144 puntos, fluida en cualquier navegador.
-    Con el demo a 16 s (5.400 puntos) tambien se comprime a esa escala.
-    """
-    return max(1, int(round(horas * 60 / objetivo_puntos)))
 
 
 # ---------- metricas derivadas (sensacion, rocio, tendencias) ----------
@@ -440,6 +430,75 @@ def api_pronostico(request):
     })
 
 
+def _serie_agrupada(estacion, desde, hasta, paso_min):
+    """(lecturas, puntos) de la ventana, agrupados cada paso_min minutos."""
+    filas = (Lectura.objects
+             .filter(estacion=estacion, timestamp__gte=desde,
+                     timestamp__lte=hasta)
+             .order_by("timestamp")
+             .values("timestamp", *SERIES))
+    n = 0
+    # Suma y conteo por cubo: la lluvia se suma, lo demas se promedia.
+    cubos = {}
+    for fila in filas.iterator(chunk_size=2000):
+        n += 1
+        ts_local = timezone.localtime(fila["timestamp"])
+        minuto = (ts_local.hour * 60 + ts_local.minute) // paso_min * paso_min
+        cubo = ts_local.replace(hour=minuto // 60, minute=minuto % 60,
+                                second=0, microsecond=0)
+        acumulado = cubos.setdefault(cubo, {})
+        for var in SERIES:
+            if fila[var] is not None:
+                suma, cuenta = acumulado.get(var, (0.0, 0))
+                acumulado[var] = (suma + fila[var], cuenta + 1)
+
+    serie = []
+    for cubo in sorted(cubos):
+        punto = {"t": cubo.isoformat()}
+        for var in SERIES:
+            suma, cuenta = cubos[cubo].get(var, (None, 0))
+            if not cuenta:
+                punto[var] = None
+            elif var in SERIES_ACUMULADAS:
+                punto[var] = round(suma, 2)
+            else:
+                punto[var] = round(suma / cuenta, 2)
+        serie.append(punto)
+    return n, serie
+
+
+@require_GET
+def api_contexto(request):
+    """
+    Ultimos 30 dias con datos frente a las mismas fechas de otros anios.
+
+    GET /api/v1/estaciones/contexto/?estacion=24
+    """
+    try:
+        estacion = Estacion.objects.get(pk=request.GET.get("estacion", ""))
+    except (Estacion.DoesNotExist, ValueError, TypeError):
+        return JsonResponse(
+            {"ok": False, "error": "parametro 'estacion' invalido"}, status=400)
+    if estacion.codigo not in ESTACIONES_PRINCIPALES:
+        return JsonResponse(
+            {"ok": False, "error": "estacion fuera del panel principal"},
+            status=404)
+    clave = f"contexto:{estacion.codigo}"
+    datos = cache.get(clave)
+    if datos is None:
+        if not _resumenes_al_dia(estacion):
+            return JsonResponse(
+                {"ok": False, "error": "resumenes no disponibles"}, status=503)
+        datos = resumen.contexto(estacion)
+        if datos is None:
+            return JsonResponse(
+                {"ok": False, "error": "la estacion no tiene lecturas"},
+                status=404)
+        cache.set(clave, datos, TTL_HISTORIAL_S)
+    return JsonResponse({"ok": True, "estacion": estacion.codigo,
+                         "nombre": estacion.nombre, **datos})
+
+
 @require_GET
 def api_serie(request):
     """
@@ -454,9 +513,11 @@ def api_serie(request):
         Se usa cuando el dashboard muestra historicos sin datos en vivo,
         porque la ventana "hasta ahora" saldria vacia.
 
-    Los puntos se agrupan en Python, no en SQL: con 288 puntos (5 min) o
-    5.400 (demo a 16 s) el costo es despreciable y el codigo queda portable
-    entre SQLite y PostgreSQL.
+    Opcionales: dias=1|7|30 (rango) y comparar=<codigo> (agrega la misma
+    ventana de la otra estacion en "comparacion").
+
+    Los puntos se agrupan en Python, no en SQL: el costo es pequeno y el
+    codigo queda portable entre SQLite y PostgreSQL.
     """
     try:
         estacion = Estacion.objects.get(pk=request.GET.get("estacion", ""))
@@ -480,6 +541,25 @@ def api_serie(request):
             "error": f"la estacion {estacion.codigo} no tiene lecturas",
         }, status=404)
 
+    try:
+        dias = int(request.GET.get("dias") or 1)
+    except ValueError:
+        dias = 0
+    if dias not in RANGOS_SERIE:
+        return JsonResponse(
+            {"ok": False, "error": "parametro 'dias' invalido (1, 7 o 30)"},
+            status=400)
+    otra = None
+    if request.GET.get("comparar"):
+        otra = (Estacion.objects
+                .filter(codigo__in=[str(c) for c in ESTACIONES_PRINCIPALES
+                                    if str(c) == request.GET["comparar"]])
+                .exclude(pk=estacion.pk).first())
+        if otra is None:
+            return JsonResponse(
+                {"ok": False, "error": "parametro 'comparar' invalido"},
+                status=400)
+
     modo = (request.GET.get("modo", "ventana") or "ventana").lower()
     if modo == "reciente":
         # 24 h anteriores a la ultima lectura guardada.
@@ -487,51 +567,22 @@ def api_serie(request):
     else:
         modo = "ventana"
         hasta = timezone.localtime()
-    desde = hasta - timedelta(hours=VENTANA_HORAS)
+    desde = hasta - timedelta(hours=VENTANA_HORAS * dias)
 
-    filas = (Lectura.objects
-             .filter(estacion=estacion, timestamp__gte=desde,
-                     timestamp__lte=hasta)
-             .order_by("timestamp")
-             .values("timestamp", *SERIES))
-    n = filas.count()
-    paso_min = _minutos_agrupacion()
-
-    # Suma y conteo por cubo: la lluvia se suma, lo demas se promedia.
-    cubos = {}
-    for fila in filas.iterator(chunk_size=2000):
-        ts_local = timezone.localtime(fila["timestamp"])
-        minuto = (ts_local.minute // paso_min) * paso_min
-        cubo = ts_local.replace(minute=minuto, second=0, microsecond=0)
-        if cubo not in cubos:
-            cubos[cubo] = {"sumas": {}, "n": {}}
-        for var in SERIES:
-            valor = fila[var]
-            if valor is None:
-                continue
-            cubos[cubo]["sumas"][var] = cubos[cubo]["sumas"].get(var, 0.0) + valor
-            cubos[cubo]["n"][var] = cubos[cubo]["n"].get(var, 0) + 1
-
-    serie = []
-    for cubo in sorted(cubos):
-        fila_out = {"t": cubo.isoformat()}
-        sumas = cubos[cubo]["sumas"]
-        conteos = cubos[cubo]["n"]
-        for var in SERIES:
-            if var not in sumas:
-                fila_out[var] = None
-            elif var in SERIES_ACUMULADAS:
-                fila_out[var] = round(sumas[var], 2)
-            else:
-                fila_out[var] = round(sumas[var] / conteos[var], 2)
-        serie.append(fila_out)
+    paso_min = RANGOS_SERIE[dias]
+    n, serie = _serie_agrupada(estacion, desde, hasta, paso_min)
+    comparacion = None
+    if otra is not None:
+        _, serie_otra = _serie_agrupada(otra, desde, hasta, paso_min)
+        comparacion = {"estacion": otra.codigo, "nombre": otra.nombre,
+                       "datos": serie_otra}
 
     return JsonResponse({
         "ok": True,
         "estacion": estacion.codigo,
         "nombre": estacion.nombre,
         "modo": modo,
-        "ventana_horas": VENTANA_HORAS,
+        "ventana_horas": VENTANA_HORAS * dias,
         "ventana_desde": desde.isoformat(),
         "ventana_hasta": hasta.isoformat(),
         "lecturas_en_ventana": n,
@@ -539,6 +590,7 @@ def api_serie(request):
         "puntos": len(serie),
         "series": SERIES,
         "datos": serie,
+        "comparacion": comparacion,
     })
 
 
@@ -639,9 +691,38 @@ def _fila_historial(g, nivel, estacion):
     return fila
 
 
-def _resumen_historial(qs):
-    """Estadisticas globales del conjunto filtrado actual."""
-    r = qs.aggregate(**STATS_HISTORIAL)
+def _resumenes_al_dia(estacion):
+    """
+    Actualiza los resumenes diarios. False si no se pueden usar: base de solo
+    lectura con datos nuevos, o tabla sin crear (falta `migrate`).
+    """
+    try:
+        resumen.actualizar(estacion)
+        return True
+    except OperationalError as exc:
+        log.warning("resumenes diarios no disponibles: %s", exc)
+        return False
+
+
+def _historial_por_resumen(estacion, nivel, anio, mes):
+    """(grupos, resumen global) desde los resumenes diarios."""
+    desde = hasta = None
+    if anio is not None:
+        desde = date(anio, mes or 1, 1)
+        siguiente = (date(anio, mes + 1, 1) if mes and mes < 12
+                     else date(anio + 1, 1, 1))
+        hasta = siguiente - timedelta(days=1)
+    filas = resumen.dias(estacion, desde, hasta)
+    total = resumen.juntar(filas, estacion.codigo)
+    if total is None:
+        return [], None
+    return resumen.agrupar(filas, nivel, estacion.codigo), total
+
+
+def _resumen_historial(qs, total=None):
+    """Estadisticas globales del periodo (total: ya calculadas, si las hay)."""
+    r = ({k: total[k] for k in STATS_HISTORIAL} if total
+         else qs.aggregate(**STATS_HISTORIAL))
     for campo in ("t_min", "t_max", "t_avg", "h_avg", "lluvia", "p_avg",
                   "v_avg", "v_max", "r_avg", "r_max"):
         if r[campo] is not None:
@@ -784,8 +865,13 @@ def api_historial(request):
             "filas": filas,
         }
     else:
-        filas = [_fila_historial(g, nivel, estacion.codigo)
-                 for g in _agrupar_por_cubo(qs, nivel)]
+        # Por hora se leen las lecturas del dia; lo demas, de los resumenes.
+        total = None
+        if nivel != "hora" and _resumenes_al_dia(estacion):
+            grupos, total = _historial_por_resumen(estacion, nivel, anio, mes)
+        else:
+            grupos = _agrupar_por_cubo(qs, nivel)
+        filas = [_fila_historial(g, nivel, estacion.codigo) for g in grupos]
         datos = {
             "nivel": nivel,
             "anio": anio,
@@ -796,7 +882,7 @@ def api_historial(request):
                 m for f in filas
                 for m in motivos_sospecha(
                     estacion.codigo, "precipitacion", f["clave"]))),
-            "resumen": _resumen_historial(qs),
+            "resumen": _resumen_historial(qs, total),
             "filas": filas,
         }
 

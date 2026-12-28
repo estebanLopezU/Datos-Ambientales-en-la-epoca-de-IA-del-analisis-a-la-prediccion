@@ -52,3 +52,10 @@ def motivos_sospecha(estacion, variable, cubo):
             if p["estacion"] == estacion and p["variable"] == variable
             and p["desde"].isoformat()[:n] <= clave
             <= p["hasta"].isoformat()[:n]]
+
+
+def es_sospechoso(estacion, variable, dia):
+    """True si ese dia local cae en un tramo sospechoso."""
+    return any(p["estacion"] == estacion and p["variable"] == variable
+               and p["desde"] <= dia <= p["hasta"]
+               for p in PERIODOS_SOSPECHOSOS)

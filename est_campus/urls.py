@@ -23,6 +23,8 @@ urlpatterns = [
          name='api_pronostico'),
     path('api/v1/estaciones/historial/', views.api_historial,
          name='api_historial'),
+    path('api/v1/estaciones/contexto/', views.api_contexto,
+         name='api_contexto'),
 
     # Endpoint de recepcion: aqui POSTean las estaciones
     path('api/v1/estaciones/datos/', endpoints.recibir_datos,

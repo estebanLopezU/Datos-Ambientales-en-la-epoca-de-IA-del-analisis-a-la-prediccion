@@ -376,3 +376,84 @@ class DashboardDatosTests(TestCase):
         html = self.client.get("/").content.decode()
         tarjeta = html.split('data-campo="precipitacion"')[1][:80]
         self.assertIn("0,0", tarjeta)
+
+    # ---- resumenes diarios, rangos, comparacion y contexto ----
+
+    def test_resumen_da_lo_mismo_que_las_lecturas(self):
+        from estaciones import views
+        self._lectura("2025-12-31 23:55:00", temperatura=10, precipitacion=1)
+        self._lectura("2026-01-01 00:00:00", temperatura=20, precipitacion=2)
+        self._lectura("2026-01-01 05:00:00", temperatura=23, velocidad_viento=3)
+        self._lectura("2026-02-01 05:00:00", humedad_relativa=80)
+        qs = Lectura.objects.filter(estacion=self.est)
+        for nivel in ("anio", "mes", "dia"):
+            views._resumenes_al_dia(self.est)
+            grupos, total = views._historial_por_resumen(
+                self.est, nivel, None, None)
+            directo = views._agrupar_por_cubo(qs, nivel)
+            self.assertEqual(
+                [views._fila_historial(g, nivel, 24) for g in grupos],
+                [views._fila_historial(g, nivel, 24) for g in directo])
+            self.assertEqual(views._resumen_historial(qs, total),
+                             views._resumen_historial(qs))
+
+    def test_resumen_se_actualiza_con_lecturas_nuevas_y_atrasadas(self):
+        from estaciones import resumen
+        self._lectura("2026-03-02 10:00:00", precipitacion=1)
+        self.assertEqual(resumen.actualizar(self.est), 1)
+        self.assertEqual(resumen.actualizar(self.est), 0)
+        self._lectura("2026-03-02 11:00:00", precipitacion=2)
+        self._lectura("2026-03-01 11:00:00", precipitacion=5)   # atrasada
+        resumen.actualizar(self.est)
+        self.assertEqual([f["l_sum"] for f in resumen.dias(self.est)], [5, 3])
+
+    def test_historial_funciona_si_no_hay_resumenes(self):
+        from unittest import mock
+        from django.db import OperationalError
+        self._lectura("2026-03-02 10:00:00", precipitacion=1)
+        with mock.patch("estaciones.resumen.actualizar",
+                        side_effect=OperationalError("readonly")):
+            d = self._historial()
+        self.assertEqual(d["filas"][0]["lluvia"], 1.0)
+
+    def test_historial_de_periodo_sin_datos(self):
+        self._lectura("2026-03-02 10:00:00", precipitacion=1)
+        d = self._historial(anio=2010)
+        self.assertTrue(d["ok"])
+        self.assertEqual(d["filas"], [])
+
+    def test_serie_por_rango_y_comparacion(self):
+        otra, _ = Estacion.objects.get_or_create(
+            pk=29, defaults={"nombre": "Palogrande", "campus": "P"})
+        self._lectura("2026-09-01 10:00:00", temperatura=10)
+        ultima = self._lectura("2026-09-05 10:00:00", temperatura=20)
+        Lectura.objects.create(estacion=otra, timestamp=ultima.timestamp,
+                               temperatura=15)
+        url = "/api/v1/estaciones/serie/"
+        base = {"estacion": 24, "modo": "reciente"}
+        self.assertEqual(self.client.get(url, base).json()["puntos"], 1)
+        d = self.client.get(url, {**base, "dias": 7, "comparar": 29}).json()
+        self.assertEqual(d["puntos"], 2)
+        self.assertEqual(d["comparacion"]["datos"][0]["temperatura"], 15.0)
+        for malo in ({"dias": 5}, {"dias": "x"}, {"comparar": 24},
+                     {"comparar": 99}):
+            self.assertEqual(
+                self.client.get(url, {**base, **malo}).status_code, 400, malo)
+
+    def test_contexto_compara_con_otros_anios(self):
+        import datetime as dt
+        from estaciones import resumen
+        from estaciones.models import ResumenDiario
+        ahora = dt.datetime(2026, 6, 30, 12, tzinfo=dt.timezone.utc)
+        for anio in range(2019, 2027):
+            for i in range(30):
+                ResumenDiario.objects.create(
+                    estacion=self.est, dia=dt.date(anio, 6, 30 - i), n=288,
+                    t_sum=288 * (20 if anio == 2026 else 18), t_n=288,
+                    h_n=0, p_n=0, v_n=0, r_n=0, l_sum=2, l_n=288,
+                    primera=ahora, ultima=ahora, hasta_id=1)
+        d = resumen.contexto(self.est)["variables"]
+        self.assertEqual(d["temperatura"]["diferencia"], 2.0)
+        self.assertEqual(d["temperatura"]["anios"], 7)
+        self.assertEqual(d["precipitacion"]["normal"], 60.0)
+        self.assertIsNone(d["humedad_relativa"])      # no suministrada

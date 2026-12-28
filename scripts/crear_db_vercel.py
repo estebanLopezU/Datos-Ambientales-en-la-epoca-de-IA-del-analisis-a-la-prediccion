@@ -21,6 +21,7 @@ Salida: db_vercel.sqlite3 en la raiz del proyecto (sube a Vercel, NO a git).
 """
 import os
 import sqlite3
+import subprocess
 import sys
 import time
 from datetime import datetime, timedelta, timezone
@@ -41,6 +42,11 @@ def main():
     if not os.path.exists(SRC):
         sys.exit(f"no existe la base: {SRC}")
     t0 = time.time()
+    # Los resumenes diarios van completos en la copia: asi los totales por
+    # dia, mes y anio son exactos aunque las lecturas viejas vayan por hora.
+    for orden in ("migrate", "actualizar_resumenes"):
+        subprocess.run([sys.executable, os.path.join(BASE, "manage.py"), orden],
+                       cwd=BASE, check=True)
     src = sqlite3.connect(f"file:{SRC}?mode=ro", uri=True)
     cur = src.cursor()
 

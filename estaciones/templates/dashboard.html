@@ -6,15 +6,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Estaciones meteorol&oacute;gicas - UNAL Manizales</title>
 
-  <!-- Precarga de las fotos de fondo (copias locales en static/img,
-       descargadas de Wikimedia Commons, CC) -->
-  <link rel="preload" as="image" href="{% static 'img/nubia.png' %}">
-  <link rel="preload" as="image" href="{% static 'img/palogrande.png' %}">
-  <link rel="preload" as="image" href="{% static 'img/cable.png' %}">
-  <link rel="preload" as="image" href="{% static 'img/mzl.jpg' %}">
-  <link rel="preload" as="image" href="{% static 'img/biblio.jpg' %}">
-  <link rel="preload" as="image" href="{% static 'img/palogrande2.jpg' %}">
-
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2322d3ee'/%3E%3Ctext x='16' y='21' font-size='14' font-family='sans-serif' font-weight='bold' text-anchor='middle'%3EUN%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="{% static 'css/dashboard.css' %}?v={{ version_estaticos }}">
   <!-- Leaflet para el mapa de las estaciones -->
@@ -325,7 +316,14 @@
       </div>
     </div>
 
-    <!-- Grafica de la ventana de 24 h -->
+    <!-- Contexto: ultimos 30 dias frente a otros anios -->
+      <section class="contexto-tarjeta">
+        <h3>&Uacute;ltimos 30 d&iacute;as frente a lo normal</h3>
+        <p class="contexto-periodo js-contexto-periodo"></p>
+        <div class="contexto-rejilla js-contexto">cargando&hellip;</div>
+      </section>
+
+      <!-- Grafica principal: 24 h, 7 o 30 dias -->
     <div class="grafica-tarjeta zona-grafica">
       <div class="grafica-cabecera">
         <h3 class="js-titulo-grafica">&Uacute;ltimas {{ ventana_horas }} horas</h3>
@@ -334,17 +332,36 @@
           <button type="button" data-serie="humedad_relativa" style="--c:#38bdf8">💧 Humedad</button>
           <button type="button" data-serie="precipitacion" style="--c:#22d3ee">🌧️ Lluvia</button>
           <button type="button" data-serie="presion_barometrica" style="--c:#a78bfa">🧭 Presi&oacute;n</button>
+          <button type="button" data-serie="velocidad_viento" style="--c:#5eead4">🌬️ Viento</button>
           <button type="button" data-serie="radiacion_solar" style="--c:#fbbf24">☀️ Radiaci&oacute;n</button>
         </div>
       </div>
-      <div class="lienzo-wrap">
-        <canvas class="js-lienzo"></canvas>
-      </div>
+        <div class="grafica-opciones">
+          <div class="selector js-rango" role="group" aria-label="Rango de la gr&aacute;fica">
+            <button type="button" data-dias="1" class="activo">24 h</button>
+            <button type="button" data-dias="7">7 d&iacute;as</button>
+            <button type="button" data-dias="30">30 d&iacute;as</button>
+          </div>
+          {% for otra in tarjetas %}{% if otra.ultima and otra.estacion.codigo != tarjeta.estacion.codigo %}
+          <label class="comparar">
+            <input type="checkbox" class="js-comparar" value="{{ otra.estacion.codigo }}">
+            Comparar con {{ otra.estacion.nombre }}
+          </label>
+          {% endif %}{% endfor %}
+        </div>
+        <div class="lienzo-wrap">
+          <canvas class="js-lienzo" tabindex="0" role="img"
+                  aria-label="Gr&aacute;fica: clic o flechas izquierda y derecha para ver los n&uacute;meros"></canvas>
+          <div class="hist-guia" hidden></div>
+          <div class="hist-globo" hidden></div>
+        </div>
       <div class="grafica-pie">
         <span class="js-puntos">&mdash;</span>
         <span class="js-stats">&mdash;</span>
+          <span class="js-stats-otra" hidden></span>
         <span class="js-actualizado">&mdash;</span>
       </div>
+        <div class="hist-detalle js-serie-detalle" aria-live="polite"></div>
     </div>
 
     <!-- ============ Historial y estadisticas ============ -->
@@ -391,8 +408,8 @@
         <div class="lienzo-wrap hist-lienzo-wrap">
           <canvas class="js-hist-lienzo" tabindex="0" role="img"
                     aria-label="Gr&aacute;fica del historial: clic o flechas izquierda y derecha para ver los n&uacute;meros"></canvas>
-            <div class="hist-guia js-hist-guia" hidden></div>
-            <div class="hist-globo js-hist-globo" hidden></div>
+            <div class="hist-guia" hidden></div>
+            <div class="hist-globo" hidden></div>
         </div>
         <div class="historial-leyenda js-hist-leyenda"></div>
           <div class="hist-detalle js-hist-detalle" aria-live="polite"></div>
@@ -448,6 +465,9 @@
         modelo Open-Meteo (no las miden las estaciones) y se etiquetan como
         tal. El <em>&iacute;ndice UV</em> se estima a partir de la
         radiaci&oacute;n solar.
+        Fotos de fondo:
+        <a href="https://commons.wikimedia.org/wiki/Category:Universidad_Nacional_de_Colombia,_Manizales"
+           target="_blank" rel="noopener">Wikimedia Commons (CC)</a>.
       </div>
       <div class="pie-col">
         <h4>API</h4>
@@ -457,6 +477,8 @@
         <code>GET /api/v1/estaciones/serie/?estacion=24</code><br>
         Pron&oacute;stico:
         <code>GET /api/v1/estaciones/pronostico/?estacion=24</code><br>
+        Contexto:
+        <code>GET /api/v1/estaciones/contexto/?estacion=24</code><br>
         Historial:
         <code>GET /api/v1/estaciones/historial/?estacion=24</code>
       </div>

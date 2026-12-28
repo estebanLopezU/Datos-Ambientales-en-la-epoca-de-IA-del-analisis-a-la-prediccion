@@ -100,7 +100,7 @@ se puede repetir sin duplicar (la restriccion unica estacion+timestamp y
 ## Pruebas y verificaciones
 
 ```powershell
-python manage.py test estaciones            # 48 pruebas (endpoint + Ambient)
+python manage.py test estaciones            # pruebas (endpoint, dashboard y Ambient)
 python scripts\16_revisar_frontend.py       # sintaxis JS + estaticos + plantilla
 python scripts\17_probar_servidor.py        # servidor en vivo de punta a punta
 ```
@@ -224,6 +224,10 @@ API de consulta:
 - `GET /api/v1/estaciones/serie/?estacion=24` - serie de 24 h hasta ahora.
 - `GET /api/v1/estaciones/serie/?estacion=24&modo=reciente` - 24 h anteriores
   a la ultima lectura guardada (para historicos sin datos en vivo).
+- `GET /api/v1/estaciones/serie/?estacion=24&modo=reciente&dias=7&comparar=29` -
+  rango de 1, 7 o 30 dias y, opcional, la otra estacion en la misma ventana.
+- `GET /api/v1/estaciones/contexto/?estacion=24` - ultimos 30 dias con datos
+  frente a las mismas fechas de otros anios (solo anios con 80 % de datos).
 - `GET /api/v1/estaciones/pronostico/?estacion=24` - pronostico y visibilidad
   del modelo Open-Meteo para las coordenadas de la estacion (cache 10 min).
 - `GET /api/v1/estaciones/historial/?estacion=24` - estadisticas por ano;
@@ -279,10 +283,11 @@ Pruebas del modulo: `python manage.py test estaciones.tests_ambient` (9 pruebas)
   El demo a **16 segundos** es un escenario acelerado: la base local lo aguanta
   (ver `scripts/12_prueba_carga_bd.py`), solo cambia el volumen.
 - SQLite basta: con las **4,8 M** de lecturas la base ocupa ~1,1 GB y las
-  consultas del dashboard tardan milisegundos. El historial agrega con
-  `strftime` nativo (los `Trunc*` de Django en SQLite son una funcion
-  Python por fila: 15 s por consulta; con `strftime` baja a ~3 s y las
-  respuestas se cachean 10 min, segunda visita instantanea).
+  consultas del dashboard tardan milisegundos. El historial por anio, mes y
+  dia sale de una tabla de resumenes diarios (`estaciones/resumen.py`) que se
+  pone al dia sola cuando llegan lecturas. La primera vez tarda unos 20 s; se
+  puede adelantar con `python manage.py actualizar_resumenes`. Si se editan o
+  borran lecturas a mano, usar `--rehacer`.
 - La lluvia de La Nubia del 1-oct al 31-dic de 2005 trae valores no creibles
   en el CSV original (~103.000 mm en tres meses). No se borra, pero queda
   fuera de los totales y el panel lo avisa (ver `estaciones/calidad.py`).

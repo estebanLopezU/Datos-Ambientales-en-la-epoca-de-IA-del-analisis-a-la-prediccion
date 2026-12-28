@@ -151,3 +151,50 @@ class Lectura(models.Model):
 
     def __str__(self):
         return f"{self.estacion.codigo} @ {self.timestamp:%Y-%m-%d %H:%M:%S}"
+
+
+class ResumenDiario(models.Model):
+    """
+    Resumen de un dia local de una estacion, calculado desde Lectura.
+
+    Evita recorrer millones de lecturas en el historial. Guarda sumas y
+    conteos (no promedios) para que los totales por mes y anio sean exactos.
+    Es un dato derivado: se puede borrar y rehacer (ver resumen.py).
+    """
+
+    estacion = models.ForeignKey(
+        Estacion, on_delete=models.CASCADE, related_name="resumenes")
+    dia = models.DateField(help_text="Dia local (America/Bogota)")
+    n = models.PositiveIntegerField(help_text="Lecturas del dia")
+    t_sum = models.FloatField(null=True)
+    t_n = models.PositiveIntegerField()
+    t_min = models.FloatField(null=True)
+    t_max = models.FloatField(null=True)
+    h_sum = models.FloatField(null=True)
+    h_n = models.PositiveIntegerField()
+    p_sum = models.FloatField(null=True)
+    p_n = models.PositiveIntegerField()
+    v_sum = models.FloatField(null=True)
+    v_n = models.PositiveIntegerField()
+    v_max = models.FloatField(null=True)
+    r_sum = models.FloatField(null=True)
+    r_n = models.PositiveIntegerField()
+    r_max = models.FloatField(null=True)
+    l_sum = models.FloatField(null=True, help_text="Lluvia original, sin filtrar")
+    l_n = models.PositiveIntegerField()
+    primera = models.DateTimeField()
+    ultima = models.DateTimeField()
+    hasta_id = models.BigIntegerField(
+        help_text="Ultimo id de Lectura incluido al calcular el resumen")
+
+    class Meta:
+        verbose_name = "resumen diario"
+        verbose_name_plural = "resumenes diarios"
+        ordering = ["estacion", "dia"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["estacion", "dia"], name="uniq_resumen_estacion_dia")
+        ]
+
+    def __str__(self):
+        return f"{self.estacion_id} @ {self.dia}"
