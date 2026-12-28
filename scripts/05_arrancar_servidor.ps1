@@ -22,5 +22,8 @@ foreach ($p in @(5000, 8000)) {
     }
 }
 
+& $venvPy manage.py migrate --verbosity 0
+if ($LASTEXITCODE -ne 0) { throw "No se pudo preparar la base de datos." }
+
 Write-Host "Arrancando en 0.0.0.0:5000 ..." -ForegroundColor Green
 & $venvPy manage.py runserver 0.0.0.0:5000

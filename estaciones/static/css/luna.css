@@ -1,0 +1,118 @@
+/* Panel de LUNA y lista de consolas. Mismos colores que dashboard.css. */
+:root {
+  --bg: #0a111e; --panel: rgba(16, 28, 48, .93); --alto: #16263f;
+  --borde: #22344f; --borde-claro: #3a5880;
+  --texto: #e8eef7; --suave: #9fb2cc; --enlace: #7dd3fc;
+  --bien: #34d399; --alerta: #fbbf24; --mal: #f87171;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0; background: var(--bg); color: var(--texto); font-size: 15px;
+  line-height: 1.45; font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.con { max-width: 1180px; margin: 0 auto; padding: 18px 16px 56px; }
+a { color: var(--enlace); }
+h1, h2, h3, p { margin: 0; }
+h1 { font-size: 2rem; line-height: 1.1; }
+h2 { font-size: 1.1rem; }
+code { background: var(--bg); border-radius: 5px; padding: 1px 6px; overflow-wrap: anywhere; }
+:focus-visible { outline: 2px solid var(--enlace); outline-offset: 2px; }
+
+.cabecera nav { display: flex; gap: 18px; font-size: .9rem; }
+.cabecera nav a { text-decoration: none; padding: 6px 0; }
+.titulo { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin: 6px 0 16px; }
+.estado { font-weight: 700; font-size: .85rem; border-radius: 99px; padding: 5px 13px; background: var(--alto); border: 1px solid var(--borde-claro); }
+.estado.vivo { background: #0c3b2c; border-color: var(--bien); color: #bbf7d0; }
+.estado.alerta { background: #43320b; border-color: var(--alerta); color: #fde68a; }
+.estado.mal { background: #471a1d; border-color: var(--mal); color: #fecaca; }
+
+.panel, .aviso { background: var(--panel); border: 1px solid var(--borde); border-radius: 14px; padding: 18px; margin-bottom: 14px; }
+.aviso { border-color: var(--mal); }
+.aviso.alerta { border-color: var(--alerta); }
+.aviso p { color: var(--suave); margin-top: 4px; max-width: 75ch; }
+.panel-cab { display: flex; align-items: baseline; justify-content: space-between; gap: 6px 16px; flex-wrap: wrap; margin-bottom: 14px; }
+.origen, .nota { color: var(--suave); font-size: .85rem; }
+.nota { margin-top: 12px; max-width: 80ch; }
+.cargando { color: var(--suave); }
+summary { cursor: pointer; color: var(--enlace); padding: 8px 0; }
+.aviso details { margin-top: 6px; }
+ol { margin: 6px 0 0; padding-left: 22px; }
+ol li { margin: 6px 0; }
+
+/* Ahora en Manizales */
+.ahora { display: flex; gap: 14px 34px; align-items: center; flex-wrap: wrap; }
+.ahora-temp { display: flex; align-items: center; gap: 12px; }
+.ahora-temp .emoji { font-size: 2.6rem; line-height: 1; }
+.cifra { font-size: 2.6rem; font-weight: 700; line-height: 1; }
+.cifra small { font-size: 1rem; font-weight: 600; color: var(--suave); margin-left: 3px; }
+.datos { display: flex; gap: 8px 24px; flex-wrap: wrap; color: var(--suave); }
+.datos b { color: var(--texto); }
+.tira { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(78px, 1fr); gap: 4px; overflow-x: auto; margin-top: 16px; padding-bottom: 6px; scrollbar-width: thin; scrollbar-color: var(--borde-claro) transparent; }
+.tira > div { text-align: center; padding: 8px 4px; border-radius: 9px; background: var(--alto); }
+.tira .h { color: var(--suave); font-size: .82rem; }
+.tira .e { font-size: 1.35rem; line-height: 1.5; }
+.tira .p { color: var(--enlace); font-size: .82rem; }
+.tira .m { color: var(--suave); }
+
+/* Sensores */
+.tarjetas { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.tarjeta { background: var(--alto); border-radius: 11px; padding: 14px; }
+.tarjeta h3 { font-size: .88rem; font-weight: 600; color: var(--suave); display: flex; gap: 8px; align-items: center; }
+.punto { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+.tarjeta .cifra { margin: 8px 0 10px; font-size: 2.2rem; }
+.tarjeta dl { margin: 0; display: grid; grid-template-columns: 1fr auto; gap: 3px 10px; font-size: .88rem; }
+.tarjeta dt { color: var(--suave); }
+.tarjeta dd { margin: 0; text-align: right; font-weight: 600; }
+.viento-fila { display: flex; align-items: center; justify-content: space-between; }
+.brujula { width: 58px; height: 58px; }
+
+/* Graficas */
+.boton, .tramos button { font: inherit; font-size: .88rem; color: var(--texto); background: var(--alto); border: 1px solid var(--borde-claro); border-radius: 9px; padding: 8px 13px; min-height: 40px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; }
+.boton:hover, .tramos button:hover { border-color: var(--enlace); }
+.tramos { display: flex; gap: 8px; flex-wrap: wrap; }
+.tramos button[aria-pressed="true"] { background: #0e4a6b; border-color: var(--enlace); font-weight: 700; }
+.lectura { margin: 12px 0; color: var(--suave); min-height: 1.45em; }
+.lectura b { color: var(--texto); }
+.graficas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.grafica { background: var(--alto); border-radius: 11px; padding: 12px 14px 8px; min-width: 0; }
+.grafica-cab { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.grafica-cab h3 { font-size: .92rem; display: flex; gap: 8px; align-items: center; }
+.grafica-cab .valor { margin-left: auto; font-weight: 700; font-size: 1.05rem; }
+.grafica .pie { color: var(--suave); font-size: .82rem; }
+.grafica canvas { display: block; width: 100%; height: 170px; cursor: crosshair; touch-action: pan-y; margin: 6px 0 2px; }
+.tabla-marco { overflow: auto; max-height: 420px; }
+table { border-collapse: collapse; width: 100%; font-size: .88rem; }
+th, td { padding: 7px 10px; text-align: right; border-bottom: 1px solid var(--borde); white-space: nowrap; }
+th { color: var(--suave); font-weight: 600; position: sticky; top: 0; background: #101c30; }
+th:first-child, td:first-child { text-align: left; }
+
+/* Prediccion */
+.prediccion-calidad { margin-top: 14px; max-width: 700px; }
+.prediccion-calidad caption { text-align: left; padding-bottom: 6px; font-weight: 600; }
+.prediccion-aviso { max-width: 80ch; }
+.tecnico dl { display: grid; grid-template-columns: minmax(150px, 260px) 1fr; gap: 6px 16px; margin: 8px 0 0; font-size: .9rem; }
+.tecnico dt { color: var(--suave); }
+.tecnico dd { margin: 0; overflow-wrap: anywhere; }
+details.tecnico { padding: 8px 18px; }
+.prediccion-calidad th { white-space: normal; }
+
+/* Lista de consolas */
+.consolas { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 14px; margin-bottom: 14px; }
+.consola { display: block; background: var(--panel); border: 1px solid var(--borde); border-radius: 14px; padding: 18px; color: inherit; text-decoration: none; }
+.consola:hover { border-color: var(--enlace); }
+.consola .titulo { margin: 0 0 8px; justify-content: space-between; }
+.consola p { color: var(--suave); }
+.consola .datos { margin-top: 10px; }
+
+@media (max-width: 760px) {
+  .graficas { grid-template-columns: minmax(0, 1fr); }
+  .tarjetas { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .panel, .aviso { padding: 14px; }
+  .tarjeta { padding: 12px; }
+  .tarjeta .cifra { font-size: 1.8rem; }
+  .brujula { width: 46px; height: 46px; }
+  .tecnico dl { grid-template-columns: 1fr; gap: 2px; }
+  .tecnico dd { margin-bottom: 8px; }
+}

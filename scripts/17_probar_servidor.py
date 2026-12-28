@@ -102,8 +102,8 @@ def main():
         print("\n--- el dashboard trae contenido real ---")
         with urllib.request.urlopen(RAIZ + "/", timeout=25) as r:
             html = r.read().decode("utf-8", "replace")
-        for marca in ("La Nubia", "Palogrande", "Ubicacion de las estaciones",
-                      "Ultimas 24 horas", "id=\"mapa\"", "js-valor",
+        for marca in ("La Nubia", "Palogrande", "Ubicaci&oacute;n de las estaciones",
+                      "&Uacute;ltimas 24 horas", "id=\"mapa\"", "js-valor",
                       "data-modo"):
             ok = marca in html
             print(f"  {'OK  ' if ok else 'FALLA'} contiene {marca!r}")

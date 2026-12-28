@@ -18,6 +18,13 @@ if ($LASTEXITCODE -ne 0) {
 }
 Write-Host "DB regenerada OK" -ForegroundColor Green
 
+# Copia los CSS, JS e imagenes actuales a staticfiles (es lo que sirve Vercel)
+& $venvPy manage.py collectstatic --noinput
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "ERROR al preparar los archivos estaticos" -ForegroundColor Red
+    exit 1
+}
+
 # 2) Desplegar a Vercel
 Write-Host "Desplegando a Vercel..." -ForegroundColor Yellow
 vercel deploy --prod --yes

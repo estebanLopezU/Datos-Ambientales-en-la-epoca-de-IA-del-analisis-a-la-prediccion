@@ -100,7 +100,7 @@ se puede repetir sin duplicar (la restriccion unica estacion+timestamp y
 ## Pruebas y verificaciones
 
 ```powershell
-python manage.py test estaciones            # 48 pruebas (endpoint + Ambient)
+python manage.py test estaciones            # pruebas (endpoint, dashboard y Ambient)
 python scripts\16_revisar_frontend.py       # sintaxis JS + estaticos + plantilla
 python scripts\17_probar_servidor.py        # servidor en vivo de punta a punta
 ```
@@ -224,6 +224,10 @@ API de consulta:
 - `GET /api/v1/estaciones/serie/?estacion=24` - serie de 24 h hasta ahora.
 - `GET /api/v1/estaciones/serie/?estacion=24&modo=reciente` - 24 h anteriores
   a la ultima lectura guardada (para historicos sin datos en vivo).
+- `GET /api/v1/estaciones/serie/?estacion=24&modo=reciente&dias=7&comparar=29` -
+  rango de 1, 7 o 30 dias y, opcional, la otra estacion en la misma ventana.
+- `GET /api/v1/estaciones/contexto/?estacion=24` - ultimos 30 dias con datos
+  frente a las mismas fechas de otros anios (solo anios con 80 % de datos).
 - `GET /api/v1/estaciones/pronostico/?estacion=24` - pronostico y visibilidad
   del modelo Open-Meteo para las coordenadas de la estacion (cache 10 min).
 - `GET /api/v1/estaciones/historial/?estacion=24` - estadisticas por ano;
@@ -254,9 +258,31 @@ Consola estilo Ambient Weather en `GET /ambient/` (no mezcla con 24/29):
 
 - Receptor Wunderground: `GET /weatherstation/updateweatherstation.php`
   (responde `success`, idempotente por estacion+timestamp).
-- APIs propias: `GET /api/v1/ambient/ultima/` y `GET /api/v1/ambient/serie/`.
-- Traduce imperial a metrico y guarda extras de la consola
-  (racha, UV, indoor, lluvias dia/semana/mes/anio, presion abs/rel).
+- Cada consola tiene su propia estacion: LUNA la 99 y las siguientes de la 100
+  en adelante (maximo 20). El receptor no pide clave: usarlo solo en red local.
+- Traduce imperial a metrico y acepta los nombres de campos de Ambient y los de
+  Wunderground (`indoortempf`, `absbaromin`, `rainin`, `dateutc=now`...).
+- Guarda que mando la consola en su ultimo reporte (sin claves). Se ve en el
+  panel, en "Datos tecnicos de la conexion": sirve para saber por que un sensor
+  no aparece.
+- Con la consola desconectada, el panel dice de cuando es la ultima lectura.
+  "Ahora en Manizales" viene de Open-Meteo, no de la consola.
+
+### Prediccion propia (1 a 6 horas)
+
+`estaciones/ml/luna.py`: regresion lineal por hora del dia, en Python puro.
+Aprende de La Nubia y Palogrande (2016-2022) y usa la ultima hora de la consola.
+Sin lecturas recientes no predice. Error medio de temperatura con 2023-2026, en
+una estacion distinta de la que uso para aprender:
+
+| Plazo | Modelo | Repetir el ultimo dato |
+|---|---|---|
+| 1 h | 0,43 °C | 0,62 °C |
+| 3 h | 0,80 °C | 1,58 °C |
+| 6 h | 1,03 °C | 2,74 °C |
+
+Falta comprobarlo con LUNA, que solo tiene unas horas de datos. Para volver a
+entrenarlo y medirlo (~25 s): `python manage.py entrenar_luna`.
 
 Configurar la consola (Custom Server):
 
@@ -268,10 +294,12 @@ Configurar la consola (Custom Server):
 Probar el receptor:
 
 ```powershell
-Invoke-WebRequest "http://127.0.0.1:5000/weatherstation/updateweatherstation.php?ID=x&PASSWORD=x&dateutc=2026-10-14%2019:30:00&tempf=77&humidity=50&action=updateraw"
+Invoke-WebRequest "http://127.0.0.1:5000/weatherstation/updateweatherstation.php?ID=PRUEBA&PASSWORD=x&dateutc=now&tempf=77&humidity=50&action=updateraw"
 ```
 
-Pruebas del modulo: `python manage.py test estaciones.tests_ambient` (9 pruebas).
+(Crea una consola `PRUEBA` y guarda una lectura: borrarla despues en `/admin/`.)
+
+Pruebas del modulo: `python manage.py test estaciones.tests_ambient`.
 
 ## Notas importantes
 
@@ -279,13 +307,16 @@ Pruebas del modulo: `python manage.py test estaciones.tests_ambient` (9 pruebas)
   El demo a **16 segundos** es un escenario acelerado: la base local lo aguanta
   (ver `scripts/12_prueba_carga_bd.py`), solo cambia el volumen.
 - SQLite basta: con las **4,8 M** de lecturas la base ocupa ~1,1 GB y las
-  consultas del dashboard tardan milisegundos. El historial agrega con
-  `strftime` nativo (los `Trunc*` de Django en SQLite son una funcion
-  Python por fila: 15 s por consulta; con `strftime` baja a ~3 s y las
-  respuestas se cachean 10 min, segunda visita instantanea).
-- Ojo con los totales de lluvia de 2005 en La Nubia: el CSV original trae
-  valores altos dentro del rango valido (0-200 mm por lectura) que suman
-  ~104.000 mm en el anio. Es un problema del dato fuente, no de la carga.
+  consultas del dashboard tardan milisegundos. El historial por anio, mes y
+  dia sale de una tabla de resumenes diarios (`estaciones/resumen.py`) que se
+  pone al dia sola cuando llegan lecturas. La primera vez tarda unos 20 s; se
+  puede adelantar con `python manage.py actualizar_resumenes`. Si se editan o
+  borran lecturas a mano, usar `--rehacer`.
+- La lluvia de La Nubia del 1-oct al 31-dic de 2005 trae valores no creibles
+  en el CSV original (~103.000 mm en tres meses). No se borra, pero queda
+  fuera de los totales y el panel lo avisa (ver `estaciones/calidad.py`).
+- Hay datos que la red no suministro (por ejemplo, la humedad de La Nubia en
+  2004 y 2005): se muestran como `--` con un aviso y nunca se rellenan.
 - Las coordenadas del mapa son **aproximadas**: verificar contra la ficha
   tecnica antes de publicarlas.
 - Las estaciones **no miden** visibilidad ni emiten pronostico: esas tarjetas
@@ -339,16 +370,8 @@ El script conserva el rango completo **2002-2026** dentro del limite de 500 MB d
 
 Resultado verificado: `db_vercel.sqlite3` ~91.6 MB, 450.568 lecturas.
 
-### Boton de recarga manual en el panel
-
-Desde la version actual del template `ambient_consola.html`, el panel publico incluye un
-boton **🔄 Recargar estado** junto al badge. Al hacer clic:
-
-- Pide `/api/v1/ambient/ultima/` al servidor publico.
-- Recalcula si LUNA esta en línea con el `hace_seg` enviado por el servidor.
-- Actualiza el badge sin recargar toda la pagina.
-
-Esto es util para verificar el estado tras un deploy o despues de reiniciar LUNA.
+El panel consulta el estado solo (cada 15 s en vivo, cada 30 s desconectada);
+no hace falta recargar.
 
 ## Automatizacion: mantener el panel publico actualizado sin intervention manual
 
@@ -427,9 +450,13 @@ Write-Host "=== Sincronización completada ===" -ForegroundColor Cyan
 |---|---|
 | `GET /ambient/?consola=LUNA` | Panel detalle de LUNA (badge, graficas, valores actuales). |
 | `GET /api/v1/ambient/consolas/` | Lista de consolas con `en_linea`, `hace_seg`, `ultimo_reporte`. |
-| `GET /api/v1/ambient/ultima/` | Ultima lectura de LUNA con `timestamp`, `hace_seg`, `umbral_offline_min`. |
-| `GET /api/v1/ambient/serie/` | Serie temporal de LUNA para graficas. |
-| `GET /api/v1/ambient/pronostico/` | Pronostico Open-Meteo para Manizales. |
+| `GET /api/v1/ambient/ultima/` | Ultima lectura con `timestamp`, `hace_seg`, `motivo` y `en_vivo`. |
+| `GET /api/v1/ambient/serie/` | Datos para graficas. `?dia=AAAA-MM-DD` o `?dias=1\|7\|30`. |
+| `GET /api/v1/ambient/csv/` | Las lecturas originales del mismo tramo, para Excel. |
+| `GET /api/v1/ambient/pronostico/` | Ahora, 12 horas y 7 dias en Manizales (Open-Meteo). |
+| `GET /api/v1/ambient/prediccion/` | Prediccion propia de 1 a 6 horas. |
+
+`ultima`, `serie`, `csv` y `prediccion` aceptan `?consola=ID`; sin el, usan LUNA.
 
 ### Respuesta ejemplo de `/api/v1/ambient/consolas/`
 
@@ -461,7 +488,7 @@ Write-Host "=== Sincronización completada ===" -ForegroundColor Cyan
 | Archivo | Funcion |
 |---|---|
 | `estaciones/api/ambient_vistas.py` | APIs del panel Ambient (incluye `hace_seg` y `umbral_offline_min`). |
-| `estaciones/templates/ambient_consola.html` | Panel detalle de LUNA con boton de recarga y badge `#estado`. |
+| `estaciones/templates/ambient_consola.html` | Panel de LUNA (con `static/js/luna.js` y `static/css/luna.css`). |
 | `scripts/crear_db_vercel.py` | Genera la DB ligera para Vercel (rango 2002-2026, <500 MB). |
 | `scripts/sync_db_vercel.ps1` | Sincroniza DB y despliega a Vercel (para Task Scheduler). |
 | `scripts/05_arrancar_servidor.ps1` | Arranca el servidor local en puerto 5000. |

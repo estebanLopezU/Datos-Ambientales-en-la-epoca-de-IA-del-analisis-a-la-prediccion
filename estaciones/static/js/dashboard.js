@@ -1,7 +1,7 @@
 /* Dashboard de estaciones UNAL - sede Manizales.
  *
  * - Consulta la API cada cierto tiempo y actualiza las tarjetas.
- * - Dibuja la grafica de 24 h en canvas puro (sin librerias externas).
+ * - Dibuja las graficas (24 h, 7 y 30 dias) en canvas puro (sin librerias externas).
  * - Marca las estaciones en el mapa con Leaflet.
  *
  * Todo va en un archivo y sin framework: si el CDN de Leaflet falla, el
@@ -13,6 +13,7 @@ const URL_ULTIMA = '/api/v1/estaciones/ultima/';
 const URL_SERIE = '/api/v1/estaciones/serie/';
 const URL_PRONOSTICO = '/api/v1/estaciones/pronostico/';
 const URL_HISTORIAL = '/api/v1/estaciones/historial/';
+const URL_CONTEXTO = '/api/v1/estaciones/contexto/';
 
 const ETIQUETAS = {
   temperatura: 'Temperatura (°C)',
@@ -46,6 +47,11 @@ const ESTILOS_SERIE = {
     tipo: 'linea', icono: '🧭', unidad: 'hPa', dec: 1,
     detalle: 'Línea fina violeta + promedio punteado'
   },
+  velocidad_viento: {
+    color: '#5eead4', colorSuave: 'rgba(94,234,212,0.22)',
+    tipo: 'area', icono: '🌬️', unidad: 'm/s', dec: 1,
+    detalle: 'Velocidad promedio por intervalo'
+  },
   radiacion_solar: {
     color: '#fbbf24', colorSuave: 'rgba(251,191,36,0.30)',
     tipo: 'picos', icono: '☀️', unidad: 'W/m²', dec: 0,
@@ -64,7 +70,9 @@ function estiloDe(serie) {
 
 function formatear(valor, decimales) {
   if (valor === null || valor === undefined || Number.isNaN(valor)) return '--';
-  return Number(valor).toFixed(decimales);
+  // Formato colombiano (coma decimal), igual que la plantilla del servidor.
+  return Number(valor).toLocaleString('es-CO',
+    { minimumFractionDigits: decimales, maximumFractionDigits: decimales });
 }
 
 function rosaDeLosVientos(grados) {
@@ -75,163 +83,279 @@ function rosaDeLosVientos(grados) {
   return `(${nombres[idx]})`;
 }
 
-/* ---------- grafica en canvas ---------- */
+/* ---------- grafica principal en canvas ---------- */
 
-function dibujarGrafica(lienzo, puntos, serie, etiqueta) {
+const COLOR_COMPARACION = '#e8eef7';
+const tiempoDe = p => new Date(p.t).getTime();
+const hayValor = v => v !== null && v !== undefined;
+
+// Tramos continuos: se cortan donde falta el dato o hay un hueco de tiempo.
+function tramosDe(puntos, serie, pasoMs) {
+  const tramos = [];
+  let actual = [];
+  let previo = null;
+  for (const p of puntos) {
+    const t = tiempoDe(p);
+    const hueco = previo !== null && t - previo > pasoMs * 2.5;
+    if ((!hayValor(p[serie]) || hueco) && actual.length) {
+      tramos.push(actual);
+      actual = [];
+    }
+    if (hayValor(p[serie])) { actual.push(p); previo = t; }
+  }
+  if (actual.length) tramos.push(actual);
+  return tramos;
+}
+
+function trazarTramo(ctx, X, Y, tramo, serie, suave) {
+  ctx.beginPath();
+  tramo.forEach((p, i) => {
+    const px = X(tiempoDe(p));
+    const py = Y(p[serie]);
+    if (i === 0) { ctx.moveTo(px, py); return; }
+    if (!suave) { ctx.lineTo(px, py); return; }
+    const pax = X(tiempoDe(tramo[i - 1]));
+    const pay = Y(tramo[i - 1][serie]);
+    const cx = (pax + px) / 2;
+    ctx.bezierCurveTo(cx, pay, cx, py, px, py);
+  });
+}
+
+function marcarPunto(ctx, px, py, color) {
+  ctx.beginPath();
+  ctx.arc(px, py, 4, 0, Math.PI * 2);
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = '#0b1426';
+  ctx.stroke();
+}
+
+function estadisticasDe(puntos, serie) {
+  const vals = puntos.map(p => p[serie]).filter(hayValor);
+  if (!vals.length) return null;
+  const total = vals.reduce((a, b) => a + b, 0);
+  return { min: Math.min(...vals), max: Math.max(...vals),
+           avg: total / vals.length, total };
+}
+
+/* Dibuja la serie (y la de comparacion, si hay). Deja en lienzo._serie la
+   geometria que usan el cursor y el clic. d es la respuesta de URL_SERIE. */
+function dibujarGrafica(lienzo, d, serie) {
+  const est = estiloDe(serie);
+  const puntos = d.datos;
+  const otros = d.comparacion ? d.comparacion.datos : [];
   const ctx = lienzo.getContext('2d');
-  const est = estiloDe(serie);   // color + tipo propio de cada variable
   const dpr = window.devicePixelRatio || 1;
   const ancho = lienzo.clientWidth;
   const alto = lienzo.clientHeight;
-
-  // Ajusta el lienzo a la resolucion real de la pantalla.
+  lienzo._serie = null;
   lienzo.width = Math.max(1, Math.floor(ancho * dpr));
   lienzo.height = Math.max(1, Math.floor(alto * dpr));
+  if (ancho === 0 || alto === 0) return;        // panel oculto
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, ancho, alto);
+  ctx.font = '11px "Segoe UI", sans-serif';
 
-  const margen = { arriba: 18, derecha: 16, abajo: 34, izquierda: 56 };
+  const margen = { arriba: 14, derecha: 16, abajo: 34, izquierda: 56 };
   const w = ancho - margen.izquierda - margen.derecha;
   const h = alto - margen.arriba - margen.abajo;
-
-  ctx.font = '11px "Segoe UI", sans-serif';
-
-  if (!puntos.length) {
+  const vals = [...puntos, ...otros].map(p => p[serie]).filter(hayValor);
+  if (!vals.length) {
     ctx.fillStyle = '#94a3b8';
     ctx.textAlign = 'center';
-    ctx.fillText('Sin datos en la ventana de 24 h', ancho / 2, alto / 2);
-    return null;
+    ctx.fillText('Sin datos de esta variable en el per\u00edodo', ancho / 2, alto / 2);
+    return;
   }
 
-  // Los valores nulos (lectura sin ese dato) se ignoran para el escalado,
-  // y se dibujan como hueco en la linea.
-  const valores = puntos.map(p => p[serie]).filter(v => v !== null && v !== undefined);
-  if (!valores.length) {
-    ctx.fillStyle = '#94a3b8';
-    ctx.textAlign = 'center';
-    ctx.fillText('Sin datos de ' + etiqueta, ancho / 2, alto / 2);
-    return null;
-  }
-  let vmin = Math.min(...valores);
-  let vmax = Math.max(...valores);
+  let vmin = Math.min(...vals);
+  let vmax = Math.max(...vals);
+  // Lluvia, radiacion y viento parten de cero: no hay valores negativos.
+  const esBarras = est.tipo === 'barras';
+  const desdeCero = esBarras || est.tipo === 'picos' || serie === 'velocidad_viento';
+  if (desdeCero) { vmin = 0; vmax = vmax || 1; }
   if (vmin === vmax) { vmin -= 1; vmax += 1; }
-  // Radiación y lluvia nacen en cero para que los picos se aprecien.
-  if (est.tipo === 'picos' || est.tipo === 'barras') vmin = Math.min(0, vmin);
-  const pad = (vmax - vmin) * 0.12;
-  vmin -= pad; vmax += pad;
+  const holgura = (vmax - vmin) * 0.12;
+  if (!desdeCero) vmin -= holgura;
+  vmax += holgura;
 
-  const tiempos = puntos.map(p => new Date(p.t).getTime());
-  const tmin = Math.min(...tiempos);
-  const tmax = Math.max(...tiempos);
-  const rangoT = (tmax - tmin) || 1;
+  const tmin = new Date(d.ventana_desde).getTime();
+  const tmax = new Date(d.ventana_hasta).getTime();
+  const pasoMs = d.minutos_por_punto * 60000;
+  // Un cubo puede empezar un poco antes de la ventana: se ajusta al borde.
+  const X = t => margen.izquierda +
+    Math.min(1, Math.max(0, (t - tmin) / (tmax - tmin))) * w;
+  const Y = v => margen.arriba + (1 - (v - vmin) / (vmax - vmin)) * h;
 
-  const x = t => margen.izquierda + ((t - tmin) / rangoT) * w;
-  const y = v => margen.arriba + (1 - (v - vmin) / (vmax - vmin)) * h;
-
-  // Rejilla horizontal
-  ctx.strokeStyle = '#334155';
-  ctx.lineWidth = 1;
-  ctx.fillStyle = '#94a3b8';
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
+  ctx.lineWidth = 1;
   for (let i = 0; i <= 4; i++) {
-    const valor = vmin + ((vmax - vmin) * i) / 4;
-    const py = y(valor);
-    ctx.globalAlpha = 0.35;
+    const v = vmin + ((vmax - vmin) * i) / 4;
+    ctx.strokeStyle = 'rgba(51,65,85,0.45)';
     ctx.beginPath();
-    ctx.moveTo(margen.izquierda, py);
-    ctx.lineTo(margen.izquierda + w, py);
+    ctx.moveTo(margen.izquierda, Y(v));
+    ctx.lineTo(margen.izquierda + w, Y(v));
     ctx.stroke();
-    ctx.globalAlpha = 1;
-    const decimales = Math.abs(vmax - vmin) < 5 ? 1 : 0;
-    ctx.fillText(valor.toFixed(decimales), margen.izquierda - 8, py);
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillText(formatear(v, vmax - vmin < 10 ? 1 : 0), margen.izquierda - 8, Y(v));
   }
-
-  // Eje X: horas cada ~4 h
-  ctx.textAlign = 'center';
+  const divisiones = Math.max(2, Math.min(6, Math.floor(w / 90)));
+  const variosDias = d.ventana_horas > 24;
   ctx.textBaseline = 'top';
-  for (let i = 0; i <= 6; i++) {
-    const t = tmin + (rangoT * i) / 6;
-    const px = x(t);
-    ctx.fillText(new Date(t).toLocaleTimeString('es-CO',
-      { hour: '2-digit', minute: '2-digit' }), px, margen.arriba + h + 8);
+  for (let i = 0; i <= divisiones; i++) {
+    const t = tmin + ((tmax - tmin) * i) / divisiones;
+    ctx.textAlign = i === divisiones ? 'right' : 'center';
+    ctx.fillText(fechaCorta(t, variosDias ? 'dia' : 'hora'),
+      i === divisiones ? X(t) + 14 : X(t), margen.arriba + h + 8);
   }
 
-  // Relleno bajo la curva
-  const trazo = puntos.filter(p => p[serie] !== null && p[serie] !== undefined);
-  if (trazo.length > 1) {
-    ctx.beginPath();
-    ctx.moveTo(x(new Date(trazo[0].t).getTime()), y(trazo[0][serie]));
-    for (const p of trazo.slice(1)) {
-      ctx.lineTo(x(new Date(p.t).getTime()), y(p[serie]));
-    }
+  if (esBarras) {
+    const franja = w * pasoMs / (tmax - tmin);
+    const grupos = otros.length ? 2 : 1;
+    const ab = Math.max(1.5, Math.min(14, franja * 0.8 / grupos));
+    const barras = (lista, color, k) => lista.forEach(p => {
+      if (!hayValor(p[serie]) || p[serie] <= 0) return;
+      const bx = Math.min(margen.izquierda + w - ab * grupos,
+        X(tiempoDe(p))) + k * ab;
+      ctx.fillStyle = color;
+      ctx.fillRect(bx, Y(p[serie]), ab, Math.max(1, Y(0) - Y(p[serie])));
+    });
+    barras(puntos, est.color, 0);
+    barras(otros, COLOR_COMPARACION, 1);
+  } else {
+    const suave = est.tipo !== 'linea';
+    const tramos = tramosDe(puntos, serie, pasoMs);
     const grad = ctx.createLinearGradient(0, margen.arriba, 0, margen.arriba + h);
-    grad.addColorStop(0, 'rgba(56, 189, 248, 0.30)');
-    grad.addColorStop(1, 'rgba(56, 189, 248, 0.00)');
-    ctx.lineTo(x(new Date(trazo[trazo.length - 1].t).getTime()), margen.arriba + h);
-    ctx.lineTo(x(new Date(trazo[0].t).getTime()), margen.arriba + h);
-    ctx.closePath();
-    ctx.fillStyle = grad;
-    ctx.fill();
+    grad.addColorStop(0, est.colorSuave);
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    for (const tramo of tramos) {
+      trazarTramo(ctx, X, Y, tramo, serie, suave);
+      ctx.lineTo(X(tiempoDe(tramo[tramo.length - 1])), margen.arriba + h);
+      ctx.lineTo(X(tiempoDe(tramo[0])), margen.arriba + h);
+      ctx.closePath();
+      ctx.fillStyle = grad;
+      ctx.fill();
+    }
+    ctx.lineJoin = ctx.lineCap = 'round';
+    ctx.save();
+    ctx.setLineDash([5, 4]);
+    ctx.strokeStyle = COLOR_COMPARACION;
+    ctx.lineWidth = 1.5;
+    for (const tramo of tramosDe(otros, serie, pasoMs)) {
+      trazarTramo(ctx, X, Y, tramo, serie, suave);
+      ctx.stroke();
+    }
+    ctx.restore();
+    ctx.strokeStyle = est.color;
+    ctx.lineWidth = 2.2;
+    for (const tramo of tramos) {
+      trazarTramo(ctx, X, Y, tramo, serie, suave);
+      ctx.stroke();
+    }
+    const st = estadisticasDe(puntos, serie);
+    if (st) {
+      const marcas = serie === 'temperatura' ? [st.max, st.min] : [st.max];
+      marcas.forEach(v => {
+        const p = puntos.find(q => q[serie] === v);
+        marcarPunto(ctx, X(tiempoDe(p)), Y(v), est.color);
+      });
+    }
   }
+  lienzo._serie = { n: puntos.length, x: i => X(tiempoDe(puntos[i])),
+                    arriba: margen.arriba, alto: h, ancho };
+}
 
-  // Linea
-  ctx.beginPath();
-  let primero = true;
-  let anterior = null;
-  for (const p of puntos) {
-    const v = p[serie];
-    const px = x(new Date(p.t).getTime());
-    if (v === null || v === undefined) { primero = true; continue; }  // hueco
-    if (primero) { ctx.moveTo(px, y(v)); primero = false; }
-    else { ctx.lineTo(px, y(v)); }
-    anterior = [px, y(v)];
-  }
-  ctx.strokeStyle = '#38bdf8';
-  ctx.lineWidth = 2;
-  ctx.lineJoin = 'round';
-  ctx.stroke();
+// Fechas siempre en hora de la estacion, sin importar la del visitante.
+function fechaCorta(t, tipo) {
+  const opciones = {
+    hora: { hour: '2-digit', minute: '2-digit', hour12: false },
+    dia: { day: 'numeric', month: 'short' },
+    completa: { day: 'numeric', month: 'short', year: 'numeric',
+                hour: '2-digit', minute: '2-digit', hour12: false },
+  }[tipo];
+  return new Date(t).toLocaleString('es-CO',
+    { ...opciones, timeZone: 'America/Bogota' });
+}
 
-  // Punto del ultimo valor
-  if (anterior) {
-    ctx.beginPath();
-    ctx.arc(anterior[0], anterior[1], 3.5, 0, Math.PI * 2);
-    ctx.fillStyle = '#38bdf8';
-    ctx.fill();
-  }
+/* ---------- globo, guia y panel de numeros (las dos graficas) ---------- */
 
-  // Titulo con el color propio de cada variable.
-  ctx.fillStyle = est.color;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'top';
-  ctx.font = '600 12px "Segoe UI", sans-serif';
-  ctx.fillText(`${est.icono}  ${etiqueta}`, margen.izquierda, 2);
-  ctx.font = '11px "Segoe UI", sans-serif';
+// g: geometria del lienzo {n, x, arriba, alto, ancho}. i null: se oculta.
+function colocarGlobo(lienzo, g, i, titulo, lineas) {
+  const guia = lienzo.parentElement.querySelector('.hist-guia');
+  const globo = lienzo.parentElement.querySelector('.hist-globo');
+  const visible = Boolean(g) && i !== null && i < g.n;
+  guia.hidden = globo.hidden = !visible;
+  if (!visible) return;
+  const px = lienzo.offsetLeft + g.x(i);
+  guia.style.left = `${px}px`;
+  guia.style.top = `${lienzo.offsetTop + g.arriba}px`;
+  guia.style.height = `${g.alto}px`;
+  const cabeza = document.createElement('strong');
+  cabeza.textContent = titulo;
+  globo.replaceChildren(cabeza, ...lineas.map(texto => {
+    const div = document.createElement('div');
+    div.textContent = texto;
+    return div;
+  }));
+  // A la derecha del punto, o a la izquierda si no cabe.
+  const cabe = px + 12 + globo.offsetWidth <= lienzo.offsetLeft + g.ancho;
+  globo.style.left = `${Math.max(4, cabe ? px + 12 : px - 12 - globo.offsetWidth)}px`;
+  globo.style.top = `${lienzo.offsetTop + g.arriba + 4}px`;
+}
 
-  // Curva suavizada (temperatura / humedad / radiacion).
-  function trazarSuave(seg) {
-    ctx.beginPath();
-    seg.forEach((pt, i) => {
-      const px = x(new Date(pt.t).getTime());
-      const py = y(pt[serie]);
-      if (i === 0) { ctx.moveTo(px, py); return; }
-      const ant = seg[i - 1];
-      const pax = x(new Date(ant.t).getTime());
-      const pay = y(ant[serie]);
-      const cx = (pax + px) / 2;
-      ctx.bezierCurveTo(cx, pay, cx, py, px, py);
-    });
-  }
+// pares: [[nombre, texto], ...]; null deja el mensaje de ayuda.
+function pintarPanelNumeros(el, titulo, pares, ayuda, alCerrar) {
+  el.classList.toggle('vacio', !pares);
+  if (!pares) { el.textContent = ayuda; return; }
+  const cabeza = document.createElement('div');
+  cabeza.className = 'hist-detalle-titulo';
+  const nombre = document.createElement('span');
+  nombre.textContent = titulo;
+  const cerrar = document.createElement('button');
+  cerrar.type = 'button';
+  cerrar.className = 'hist-detalle-cerrar';
+  cerrar.textContent = 'Cerrar';
+  cerrar.addEventListener('click', alCerrar);
+  cabeza.append(nombre, cerrar);
+  const lista = document.createElement('dl');
+  pares.forEach(([t, v]) => {
+    const grupo = document.createElement('div');
+    const dt = document.createElement('dt');
+    const dd = document.createElement('dd');
+    dt.textContent = t;
+    dd.textContent = v;
+    grupo.append(dt, dd);
+    lista.append(grupo);
+  });
+  el.replaceChildren(cabeza, lista);
+}
 
-  // Linea recta (presion: se nota cada salto).
-  function trazarRecto(seg) {
-    ctx.beginPath();
-    seg.forEach((pt, i) => {
-      const px = x(new Date(pt.t).getTime());
-      const py = y(pt[serie]);
-      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-    });
-  }
+/* Cursor, clic y flechas sobre un lienzo.
+   geometria(): datos del lienzo; mostrar(i): globo; elegir(i): fija el punto;
+   elegido(): indice fijado o null. */
+function initCursorGrafica(lienzo, { geometria, mostrar, elegir, elegido }) {
+  const indice = ev => {
+    const g = geometria();
+    if (!g || !g.n) return null;
+    const px = ev.clientX - lienzo.getBoundingClientRect().left;
+    let mejor = 0;
+    for (let i = 1; i < g.n; i++) {
+      if (Math.abs(g.x(i) - px) < Math.abs(g.x(mejor) - px)) mejor = i;
+    }
+    return mejor;
+  };
+  lienzo.addEventListener('mousemove', ev => mostrar(indice(ev)));
+  lienzo.addEventListener('mouseleave', () => mostrar(elegido()));
+  lienzo.addEventListener('click', ev => elegir(indice(ev)));
+  lienzo.addEventListener('keydown', ev => {
+    const g = geometria();
+    const paso = { ArrowLeft: -1, ArrowRight: 1 }[ev.key];
+    if (!g || !g.n || !paso) return;
+    ev.preventDefault();
+    const actual = elegido() ?? (paso > 0 ? -1 : g.n);
+    elegir(Math.min(g.n - 1, Math.max(0, actual + paso)));
+  });
 }
 
 /* ---------- mapa ---------- */
@@ -279,7 +403,7 @@ function iniciarMapa() {
   // las estaciones (el tema oscuro se retiro del selector a proposito).
   calles.addTo(mapa);
   L.control.layers(
-    { 'Calles': calles, 'Satelite': satelite, 'Relieve': relieve },
+    { 'Calles': calles, 'Satélite': satelite, 'Relieve': relieve },
     null, { collapsed: false }
   ).addTo(mapa);
 
@@ -335,7 +459,8 @@ function actualizarPopup(codigo) {
 function actualizarTarjetas(bloque, estacion) {
   bloque.querySelectorAll('.js-valor').forEach(el => {
     const valor = estacion[el.dataset.campo];
-    const dec = parseInt(el.dataset.dec, 10) || 1;
+    const decimales = parseInt(el.dataset.dec, 10);
+    const dec = Number.isNaN(decimales) ? 1 : decimales;   // 0 es valido
     const unidad = el.querySelector('.unidad');
     el.textContent = (valor === null || valor === undefined)
       ? '--' : formatear(valor, dec);
@@ -364,6 +489,15 @@ function actualizarTarjetas(bloque, estacion) {
   const registro = bloque.querySelector('.js-registro');
   if (registro && der.hace) registro.textContent = 'Registro: ' + der.hace;
 
+  const horaLectura = bloque.querySelector('.js-hora-lectura');
+  if (horaLectura && estacion.timestamp) {
+    horaLectura.textContent = 'Lectura: ' +
+      new Date(estacion.timestamp).toLocaleString('es-CO',
+        { day: '2-digit', month: '2-digit', year: 'numeric',
+          hour: '2-digit', minute: '2-digit', hour12: false,
+          timeZone: 'America/Bogota' });
+  }
+
   // La aguja apunta hacia donde se dirige el viento.
   const aguja = bloque.querySelector('.js-aguja');
   if (aguja && Number.isFinite(estacion.direccion_viento)) {
@@ -374,41 +508,188 @@ function actualizarTarjetas(bloque, estacion) {
   if (rosa) rosa.textContent = rosaDeLosVientos(estacion.direccion_viento);
 }
 
-async function cargarSerie(bloque, serie) {
-  const codigo = bloque.dataset.estacion;
-  const modo = bloque.dataset.modo === 'reciente' ? '&modo=reciente' : '';
-  const lienzo = bloque.querySelector('.js-lienzo');
-  const puntosEl = bloque.querySelector('.js-puntos');
-  const actEl = bloque.querySelector('.js-actualizado');
-  if (!lienzo) return;
+const ORDEN_SERIES = ['temperatura', 'humedad_relativa', 'precipitacion',
+  'presion_barometrica', 'velocidad_viento', 'radiacion_solar'];
 
+// Pide los datos del rango elegido; cambiar de variable no vuelve a pedirlos.
+async function cargarSerie(bloque) {
+  const g = bloque._graf;
+  if (!g) return;
+  const params = new URLSearchParams(
+    { estacion: bloque.dataset.estacion, dias: g.dias });
+  if (bloque.dataset.modo === 'reciente') params.set('modo', 'reciente');
+  if (g.comparar) params.set('comparar', g.comparar);
+  const pedido = ++g.pedido;
+  const puntosEl = bloque.querySelector('.js-puntos');
+  puntosEl.textContent = 'cargando\u2026';
   try {
-    const r = await fetch(`${URL_SERIE}?estacion=${codigo}${modo}`);
+    const r = await fetch(`${URL_SERIE}?${params}`);
+    const d = await r.json();
+    if (pedido !== g.pedido) return;            // ya se pidio otra cosa
+    if (!d.ok) throw new Error(d.error || 'error');
+    g.datos = d;
+    g.elegido = null;
+    pintarSerie(bloque);
+    bloque.querySelector('.js-actualizado').textContent =
+      'actualizado ' + new Date().toLocaleTimeString('es-CO');
+  } catch (err) {
+    if (pedido === g.pedido) puntosEl.textContent = 'no se pudo cargar la serie';
+  }
+}
+
+function pintarSerie(bloque) {
+  const g = bloque._graf;
+  const d = g && g.datos;
+  if (!d) return;
+  const est = estiloDe(g.serie);
+  bloque.querySelector('.grafica-tarjeta')
+    .style.setProperty('--acento-serie', est.color);
+  dibujarGrafica(bloque.querySelector('.js-lienzo'), d, g.serie);
+
+  bloque.querySelector('.js-titulo-grafica').textContent =
+    `${ETIQUETAS[g.serie]} \u00b7 ${fechaCorta(d.ventana_desde, 'completa')}` +
+    ` a ${fechaCorta(d.ventana_hasta, 'completa')}`;
+  const paso = d.minutos_por_punto;
+  bloque.querySelector('.js-puntos').textContent =
+    `${d.puntos.toLocaleString('es-CO')} puntos (cada ` +
+    `${paso < 60 ? paso + ' min' : paso / 60 + ' h'}, de ` +
+    `${d.lecturas_en_ventana.toLocaleString('es-CO')} lecturas)`;
+
+  const resumen = (nombre, datos) => {
+    const st = estadisticasDe(datos, g.serie);
+    const pre = nombre ? nombre + ' \u2014 ' : '';
+    if (!st) return pre + 'sin datos';
+    const v = x => `${formatear(x, est.dec)} ${est.unidad}`;
+    return pre + (g.serie === 'precipitacion'
+      ? `Total: ${v(st.total)} | M\u00e1x: ${v(st.max)}`
+      : `M\u00edn: ${v(st.min)} | M\u00e1x: ${v(st.max)} | Prom: ${v(st.avg)}`);
+  };
+  const c = d.comparacion;
+  bloque.querySelector('.js-stats').textContent =
+    resumen(c ? d.nombre : '', d.datos);
+  const otra = bloque.querySelector('.js-stats-otra');
+  otra.hidden = !c;
+  otra.textContent = c ? resumen(c.nombre, c.datos) : '';
+  pintarEleccionSerie(bloque);
+}
+
+function mostrarGloboSerie(bloque, i) {
+  const g = bloque._graf;
+  const lienzo = bloque.querySelector('.js-lienzo');
+  const d = g.datos;
+  const p = d && i !== null ? d.datos[i] : null;
+  if (!p) { colocarGlobo(lienzo, null, null); return; }
+  const est = estiloDe(g.serie);
+  const texto = q => conUnidad(q ? q[g.serie] : null, est.dec, est.unidad);
+  const lineas = [`${d.nombre}: ${texto(p)}`];
+  if (d.comparacion) {
+    lineas.push(`${d.comparacion.nombre}: ` +
+      texto(d.comparacion.datos.find(q => q.t === p.t)));
+  }
+  colocarGlobo(lienzo, lienzo._serie, i, fechaCorta(p.t, 'completa'), lineas);
+}
+
+function pintarEleccionSerie(bloque) {
+  const g = bloque._graf;
+  const d = g.datos;
+  const p = g.elegido !== null ? d.datos[g.elegido] : null;
+  mostrarGloboSerie(bloque, g.elegido);
+  const c = p && d.comparacion;
+  const q = c ? c.datos.find(o => o.t === p.t) : null;
+  const pares = p && ORDEN_SERIES.map(k => {
+    const e = estiloDe(k);
+    const v = conUnidad(p[k], e.dec, e.unidad);
+    return [ETIQUETAS[k].replace(/ \(.*\)$/, ''),
+      c ? `${v} / ${conUnidad(q ? q[k] : null, e.dec, e.unidad)}` : v];
+  });
+  const titulo = p && `${d.nombre}${c ? ' / ' + c.nombre : ''} \u00b7 ` +
+    fechaCorta(p.t, 'completa');
+  pintarPanelNumeros(bloque.querySelector('.js-serie-detalle'), titulo, pares,
+    'Haz clic en la gr\u00e1fica para ver todos los n\u00fameros de ese momento.',
+    () => { g.elegido = null; pintarEleccionSerie(bloque); });
+}
+
+function initGraficaSerie(bloque) {
+  const lienzo = bloque.querySelector('.js-lienzo');
+  if (!lienzo) return;                          // estacion sin lecturas
+  const g = bloque._graf = { serie: 'temperatura', dias: 1, comparar: '',
+                             pedido: 0, datos: null, elegido: null };
+  const grupo = (selector, alElegir) => {
+    const botones = bloque.querySelectorAll(`${selector} button`);
+    botones.forEach(b => b.addEventListener('click', () => {
+      botones.forEach(o => o.classList.toggle('activo', o === b));
+      alElegir(b);
+    }));
+  };
+  grupo('.js-selector', b => { g.serie = b.dataset.serie; pintarSerie(bloque); });
+  grupo('.js-rango', b => { g.dias = Number(b.dataset.dias); cargarSerie(bloque); });
+  const comparar = bloque.querySelector('.js-comparar');
+  if (comparar) {
+    comparar.addEventListener('change', () => {
+      g.comparar = comparar.checked ? comparar.value : '';
+      cargarSerie(bloque);
+    });
+  }
+  initCursorGrafica(lienzo, {
+    geometria: () => lienzo._serie,
+    mostrar: i => mostrarGloboSerie(bloque, i),
+    elegir: i => { if (g.datos) { g.elegido = i; pintarEleccionSerie(bloque); } },
+    elegido: () => g.elegido,
+  });
+  cargarSerie(bloque);
+}
+
+/* ---------- ultimos 30 dias frente a lo normal ---------- */
+
+async function cargarContexto(bloque) {
+  const el = bloque.querySelector('.js-contexto');
+  if (!el) return;
+  try {
+    const r = await fetch(`${URL_CONTEXTO}?estacion=${bloque.dataset.estacion}`);
     const d = await r.json();
     if (!d.ok) throw new Error(d.error || 'error');
-
-    dibujarGrafica(lienzo, d.datos, serie, ETIQUETAS[serie] || serie);
-
-    // El titulo refleja la ventana real que devolvio el servidor.
-    const titulo = bloque.querySelector('.js-titulo-grafica');
-    if (titulo && d.ventana_desde && d.ventana_hasta) {
-      const fmt = v => new Date(v).toLocaleString('es-CO',
-        { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-      titulo.textContent =
-        `Ventana ${fmt(d.ventana_desde)} - ${fmt(d.ventana_hasta)}`;
-    }
-    if (puntosEl) {
-      puntosEl.textContent =
-        `${d.puntos.toLocaleString('es-CO')} puntos` +
-        ` (agrupados cada ${d.minutos_por_punto} min, de ` +
-        `${d.lecturas_en_ventana.toLocaleString('es-CO')} lecturas)`;
-    }
-    if (actEl) actEl.textContent = 'actualizado ' +
-      new Date().toLocaleTimeString('es-CO');
+    const dia = f => fechaCorta(`${f}T12:00:00-05:00`, 'dia');
+    bloque.querySelector('.js-contexto-periodo').textContent =
+      `${dia(d.desde)} a ${dia(d.hasta)} de ${d.hasta.slice(0, 4)}, ` +
+      'frente a las mismas fechas de otros a\u00f1os';
+    el.replaceChildren(...['temperatura', 'precipitacion', 'humedad_relativa',
+      'radiacion_solar'].map(k => tarjetaContexto(k, d.variables[k])));
   } catch (err) {
-    dibujarGrafica(lienzo, [], serie, ETIQUETAS[serie] || serie);
-    if (puntosEl) puntosEl.textContent = 'no se pudo cargar la serie';
+    el.textContent = 'No se pudo cargar la comparaci\u00f3n hist\u00f3rica.';
   }
+}
+
+function tarjetaContexto(variable, c) {
+  const est = estiloDe(variable);
+  const caja = document.createElement('div');
+  caja.className = 'contexto-item';
+  caja.style.setProperty('--c', est.color);
+  const linea = (clase, texto) => {
+    const div = document.createElement('div');
+    div.className = clase;
+    div.textContent = texto;
+    caja.append(div);
+  };
+  linea('contexto-nombre', ETIQUETAS[variable].replace(/ \(.*\)$/, '') +
+    (variable === 'precipitacion' ? ' total' : ' promedio'));
+  if (!c) {
+    linea('contexto-dif', 'sin dato');
+    linea('contexto-pie', 'No hay datos suficientes para comparar.');
+    return caja;
+  }
+  const v = x => `${formatear(x, est.dec)} ${est.unidad}`;
+  const dif = Number(c.diferencia.toFixed(est.dec));
+  linea('contexto-dif', v(c.actual));
+  linea('contexto-comparado', dif === 0 ? 'Igual a lo normal'
+    : `${v(Math.abs(dif))} ${dif > 0 ? 'por encima' : 'por debajo'} de lo normal`);
+  linea('contexto-pie', `Normal: ${v(c.normal)} \u00b7 entre ${v(c.minimo)} y ` +
+    `${v(c.maximo)} en ${c.anios} a\u00f1os`);
+  if (c.actual > c.maximo || c.actual < c.minimo) {
+    linea('contexto-record', c.actual > c.maximo
+      ? 'M\u00e1s alto que en todos esos a\u00f1os'
+      : 'M\u00e1s bajo que en todos esos a\u00f1os');
+  }
+  return caja;
 }
 
 /* ---------- pronostico y visibilidad (Open-Meteo) ---------- */
@@ -453,37 +734,71 @@ async function cargarPronostico(bloque) {
   }
 }
 
-async function refrescar() {
+let ultimoEstado = null;     // ultima respuesta de URL_ULTIMA (null: sin conexion)
+
+// Distingue "el servidor responde" de "la estacion esta enviando datos".
+function pintarEstado() {
   const punto = document.getElementById('punto-estado');
   const texto = document.getElementById('texto-estado');
+  const insignia = document.getElementById('insignia-estado');
+  if (!ultimoEstado) {
+    if (punto) punto.className = 'punto muerto';
+    if (texto) texto.textContent = 'sin conexi\u00f3n con el servidor';
+    return;
+  }
+  const activo = document.querySelector('.estacion-bloque:not(.oculto)');
+  const est = activo && ultimoEstado[activo.dataset.estacion];
+  const vivo = Boolean(est && est.en_vivo);
+  if (punto) punto.className = vivo ? 'punto vivo' : 'punto viejo';
+  if (texto) {
+    const hace = est && est.derivados && est.derivados.hace;
+    texto.textContent = vivo ? 'datos en vivo'
+      : 'sin datos recientes' + (hace ? ` \u00b7 ${hace}` : '');
+  }
+  if (insignia) {
+    const viejas = Object.values(ultimoEstado).filter(e => !e.en_vivo).length;
+    insignia.textContent = viejas;
+    insignia.hidden = viejas === 0;
+  }
+}
+
+async function refrescar() {
   try {
     const r = await fetch(URL_ULTIMA);
     if (!r.ok) throw new Error('http ' + r.status);
     const d = await r.json();
     document.querySelectorAll('.estacion-bloque').forEach(bloque => {
       const est = d.estaciones && d.estaciones[bloque.dataset.estacion];
-      if (est && est.disponible) actualizarTarjetas(bloque, est);
+      if (est && est.disponible) {
+        actualizarTarjetas(bloque, est);
+        // Llego una lectura nueva: la grafica tambien se pone al dia, salvo
+        // que se este consultando un punto.
+        const g = bloque._graf;
+        if (g && g.lectura && g.lectura !== est.timestamp && g.elegido === null) {
+          cargarSerie(bloque);
+        }
+        if (g) g.lectura = est.timestamp;
+      }
       cargarPronostico(bloque);   // visibilidad y pronostico (Open-Meteo)
     });
-    if (punto) punto.className = 'punto vivo';
-    if (texto) texto.textContent = 'en linea';
+    ultimoEstado = d.estaciones || {};
   } catch (err) {
-    if (punto) punto.className = 'punto muerto';
-    if (texto) texto.textContent = 'sin conexion con el servidor';
+    ultimoEstado = null;
   }
+  pintarEstado();
 }
 
 /* ---------- fondo rotativo de los campus ---------- */
 
 // Fotos libres (Wikimedia Commons, CC) de la UNAL sede Manizales, con su
-// pagina de creditos. Copias locales en static/img (se pre-cargan arriba).
+// pagina de creditos. Copias locales en static/img (cada una se carga al mostrarse).
 const FOTOS_FONDO = [
-  { titulo: 'Campus La Nubia', src: '/static/img/nubia.png', pagina: 'https://commons.wikimedia.org/wiki/File:UNAL-Campus_La_Nubia-Manizales.png' },
-  { titulo: 'Campus Palogrande', src: '/static/img/palogrande.png', pagina: 'https://commons.wikimedia.org/wiki/File:UNAL-Campus_Palogrande-Manizales.png' },
-  { titulo: 'Campus El Cable', src: '/static/img/cable.png', pagina: 'https://commons.wikimedia.org/wiki/File:UNAL-Campus_El_Cable-Manizales.png' },
-  { titulo: 'UNAL Manizales', src: '/static/img/mzl.jpg', pagina: 'https://commons.wikimedia.org/wiki/File:UNAL_MZL.JPG' },
-  { titulo: 'Biblioteca UNAL Manizales', src: '/static/img/biblio.jpg', pagina: 'https://commons.wikimedia.org/wiki/File:Biblio_unal.JPG' },
-  { titulo: 'Palogrande UNAL', src: '/static/img/palogrande2.jpg', pagina: 'https://commons.wikimedia.org/wiki/File:Unal_Manizales_-_Palogrande.jpg' },
+  { titulo: 'Campus La Nubia', src: '/static/img/nubia.webp', pagina: 'https://commons.wikimedia.org/wiki/File:UNAL-Campus_La_Nubia-Manizales.png' },
+  { titulo: 'Campus Palogrande', src: '/static/img/palogrande.webp', pagina: 'https://commons.wikimedia.org/wiki/File:UNAL-Campus_Palogrande-Manizales.png' },
+  { titulo: 'Campus El Cable', src: '/static/img/cable.webp', pagina: 'https://commons.wikimedia.org/wiki/File:UNAL-Campus_El_Cable-Manizales.png' },
+  { titulo: 'UNAL Manizales', src: '/static/img/mzl.webp', pagina: 'https://commons.wikimedia.org/wiki/File:UNAL_MZL.JPG' },
+  { titulo: 'Biblioteca UNAL Manizales', src: '/static/img/biblio.webp', pagina: 'https://commons.wikimedia.org/wiki/File:Biblio_unal.JPG' },
+  { titulo: 'Palogrande UNAL', src: '/static/img/palogrande2.webp', pagina: 'https://commons.wikimedia.org/wiki/File:Unal_Manizales_-_Palogrande.jpg' },
 ];
 const FONDO_MS = 12000;    // cada foto visible 12 s
 let fondoIndice = 0;
@@ -525,8 +840,7 @@ function mostrarEstacion(codigo) {
     if (activo) {
       // La grafica de un panel oculto tiene ancho 0: al mostrarlo se
       // redibuja la serie activa con las medidas reales.
-      const boton = bloque.querySelector('.js-selector button.activo');
-      cargarSerie(bloque, boton ? boton.dataset.serie : 'temperatura');
+      pintarSerie(bloque);
       if (bloque._hist) renderGraficaHistorial(bloque);
     }
   });
@@ -536,6 +850,7 @@ function mostrarEstacion(codigo) {
     p.setAttribute('aria-selected', activa ? 'true' : 'false');
   });
   centrarMapaEn(codigo);
+  if (ultimoEstado) pintarEstado();
 }
 
 function centrarMapaEn(codigo) {
@@ -611,15 +926,18 @@ function initHistorial(bloque) {
   selAnio.addEventListener('change', () => {
     bloque._hist.anio = selAnio.value;
     bloque._hist.mes = bloque._hist.dia = '';
+    bloque._hist.crudos = false;             // los crudos exigen un dia
     cargarHistorial(bloque);
   });
   selMes.addEventListener('change', () => {
     bloque._hist.mes = selMes.value;
     bloque._hist.dia = '';
+    bloque._hist.crudos = false;
     cargarHistorial(bloque);
   });
   selDia.addEventListener('change', () => {
     bloque._hist.dia = selDia.value;
+    if (!selDia.value) bloque._hist.crudos = false;
     cargarHistorial(bloque);
   });
   btnCrudos.addEventListener('click', () => {
@@ -628,6 +946,7 @@ function initHistorial(bloque) {
   });
   btnCsv.addEventListener('click', () => exportarHistorialCsv(bloque));
 
+  initClicHistorial(bloque);
   cargarHistorial(bloque);                     // primer nivel: anios
 }
 
@@ -651,6 +970,8 @@ async function cargarHistorial(bloque) {
     h.nivel = d.nivel;
     h.filas = d.filas;
     h.resumen = d.resumen || {};
+    h.avisos = d.avisos || [];
+    h.elegida = null;                        // fila cuyos numeros se muestran
 
     renderMigasHistorial(bloque, d);
     renderResumenHistorial(bloque, h.resumen);
@@ -729,7 +1050,8 @@ function renderTablaHistorial(bloque, d) {
       }
       const v = fila[c.k];
       return `<td${c.cls ? ` class="${c.cls}"` : ''}>` +
-        `${formatear(v, c.dec !== undefined ? c.dec : 1)}</td>`;
+        `${formatear(v, c.dec !== undefined ? c.dec : 1)}` +
+        `${c.k === 'lluvia' && fila.lluvia_sospechosa ? '*' : ''}</td>`;
     }).join('');
     return `<tr>${celdas}</tr>`;
   }).join('');
@@ -789,15 +1111,29 @@ function poblarSelectoresHistorial(bloque, d) {
   }
 }
 
+// "T m&iacute;n" -> "T m\u00edn" (los titulos de columna llevan entidades HTML).
+function textoPlano(html) {
+  return new DOMParser().parseFromString(html, 'text/html').body.textContent;
+}
+
 function exportarHistorialCsv(bloque) {
   const h = bloque._hist;
   if (!h.filas || !h.filas.length) return;
   const cols = h.nivel === 'crudos' ? COLS_CRUDOS : COLS_HIST;
   // Separador ';' y BOM: Excel en es-CO lo abre bien con doble clic.
-  const lineas = [cols.map(c => c.t.replace(/&[^;]+;/g, '')).join(';')];
+  // Los decimales van con coma, como los espera Excel en es-CO.
+  const conNota = h.filas.some(f => f.lluvia_sospechosa);
+  const celda = v => (v === null || v === undefined) ? ''
+    : typeof v === 'number' ? String(v).replace('.', ',') : v;
+  const titulos = cols.map(c => textoPlano(c.t));
+  if (conNota) titulos.push('Nota');
+  const lineas = [titulos.join(';')];
   for (const f of h.filas) {
-    lineas.push(cols.map(c => f[c.k] !== null && f[c.k] !== undefined
-      ? f[c.k] : '').join(';'));
+    const valores = cols.map(c => celda(f[c.k]));
+    if (conNota) {
+      valores.push(f.lluvia_sospechosa ? 'lluvia sospechosa excluida' : '');
+    }
+    lineas.push(valores.join(';'));
   }
   const blob = new Blob(['\uFEFF' + lineas.join('\r\n')],
     { type: 'text/csv;charset=utf-8' });
@@ -866,6 +1202,33 @@ function descripcionPeriodoHistorial(h) {
   return `${h.dia} ${MESES_HIST[h.mes - 1]} ${h.anio} \u00b7 datos de 5 min`;
 }
 
+// Avisa que periodos no tienen (o tienen incompleta) la variable elegida.
+function renderAvisosHistorial(bloque) {
+  const el = bloque.querySelector('.js-hist-avisos');
+  if (!el) return;
+  const h = bloque._hist;
+  const textos = h.var === 'lluvia' ? [...(h.avisos || [])] : [];
+  if (h.nivel !== 'crudos') {
+    const campo = CAMPOS_HIST_CRUDOS[h.var];
+    const pct = f => (f.faltan && f.faltan[campo]) || 0;
+    const vacios = h.filas.filter(f => pct(f) === 100).map(f => f.etiqueta);
+    const parciales = h.filas.filter(f => pct(f) > 0 && pct(f) < 100)
+      .map(f => `${f.etiqueta} (falta ${pct(f)} %)`);
+    if (vacios.length) {
+      textos.push('Datos no suministrados: ' + vacios.join(', ') + '.');
+    }
+    if (parciales.length) {
+      textos.push('Datos incompletos: ' + parciales.join(', ') + '.');
+    }
+  }
+  el.replaceChildren(...textos.map(t => {
+    const div = document.createElement('div');
+    div.className = 'aviso';
+    div.textContent = t;
+    return div;
+  }));
+}
+
 function renderGraficaHistorial(bloque) {
   const h = bloque._hist;
   const lienzo = bloque.querySelector('.js-hist-lienzo');
@@ -898,6 +1261,8 @@ function renderGraficaHistorial(bloque) {
     ).join('');
   }
   dibujarGraficaHistorial(lienzo, etiquetas, series, estilo);
+  renderAvisosHistorial(bloque);
+  pintarEleccionHistorial(bloque);
 }
 
 function trazarLineaHistorial(ctx, x, y, valores, n, color, ancho, punteada) {
@@ -927,6 +1292,7 @@ function dibujarGraficaHistorial(lienzo, etiquetas, series, estilo) {
   lienzo.height = Math.max(1, Math.floor(alto * dpr));
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, ancho, alto);
+  lienzo._hist = null;                         // geometria para el clic
   if (ancho === 0 || alto === 0) return;       // panel oculto
 
   ctx.font = '11px "Segoe UI", sans-serif';
@@ -947,13 +1313,19 @@ function dibujarGraficaHistorial(lienzo, etiquetas, series, estilo) {
 
   let vmin = Math.min(...presentes);
   let vmax = Math.max(...presentes);
-  if (estilo.tipo === 'barras') vmin = Math.min(0, vmin);   // barras nacen en 0
+  const desdeCero = estilo.tipo === 'barras';               // barras nacen en 0
+  if (desdeCero) { vmin = 0; vmax = vmax || 1; }
   if (vmin === vmax) { vmin -= 1; vmax += 1; }
   const pad = (vmax - vmin) * 0.1;
-  vmin -= pad; vmax += pad;
+  if (!desdeCero) vmin -= pad;
+  vmax += pad;
 
-  const x = i => margen.izquierda + (n === 1 ? w / 2 : (i / (n - 1)) * w);
+  // Las barras van centradas en su franja para no tapar el eje.
+  const x = i => margen.izquierda + (n === 1 ? w / 2
+    : desdeCero ? ((i + 0.5) / n) * w : (i / (n - 1)) * w);
   const y = v => margen.arriba + (1 - (v - vmin) / (vmax - vmin)) * h;
+
+  lienzo._hist = { n, x, arriba: margen.arriba, alto: h, ancho };
 
   // Rejilla horizontal + eje Y (igual que la grafica de 24 h)
   ctx.strokeStyle = '#22344f';
@@ -971,13 +1343,14 @@ function dibujarGraficaHistorial(lienzo, etiquetas, series, estilo) {
     ctx.stroke();
     ctx.globalAlpha = 1;
     const dec = Math.abs(vmax - vmin) < 5 ? 1 : 0;
-    ctx.fillText(valor.toFixed(dec), margen.izquierda - 8, py);
+    ctx.fillText(formatear(valor, dec), margen.izquierda - 8, py);
   }
 
-  // Eje X: etiquetas adelgazadas a ~14 visibles
+  // Eje X: hasta 14 etiquetas, o menos si no caben (celular)
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
-  const paso = Math.max(1, Math.ceil(n / 14));
+  const caben = Math.max(2, Math.min(14, Math.floor(w / 48)));
+  const paso = Math.max(1, Math.ceil(n / caben));
   for (let i = 0; i < n; i += paso) {
     ctx.fillText(etiquetas[i], x(i), margen.arriba + h + 8);
   }
@@ -1052,6 +1425,102 @@ function dibujarGraficaHistorial(lienzo, etiquetas, series, estilo) {
   trazarLineaHistorial(ctx, x, y, vals, n, estilo.color, 2, false);
 }
 
+/* ---------- numeros del historial al pasar el cursor o hacer clic ---------- */
+
+// Texto con unidad; "sin dato" cuando la estacion no lo suministro.
+function conUnidad(valor, dec, unidad) {
+  return (valor === null || valor === undefined)
+    ? 'sin dato' : `${formatear(valor, dec)} ${unidad}`;
+}
+
+// [nombre, texto, variable] de todos los numeros de una fila del historial.
+function numerosHistorial(fila, nivel) {
+  if (nivel === 'crudos') {
+    const dir = fila.direccion_viento;
+    return [
+      ['Temperatura', conUnidad(fila.temperatura, 1, '\u00b0C'), 'temperatura'],
+      ['Humedad', conUnidad(fila.humedad_relativa, 0, '%'), 'humedad'],
+      ['Lluvia', conUnidad(fila.precipitacion, 1, 'mm'), 'lluvia'],
+      ['Presi\u00f3n', conUnidad(fila.presion_barometrica, 1, 'hPa'), 'presion'],
+      ['Viento', conUnidad(fila.velocidad_viento, 1, 'm/s'), 'viento'],
+      ['Direcci\u00f3n del viento',
+        `${conUnidad(dir, 0, '\u00b0').replace(' \u00b0', '\u00b0')} ${rosaDeLosVientos(dir)}`.trim(), ''],
+      ['Radiaci\u00f3n', conUnidad(fila.radiacion_solar, 0, 'W/m\u00b2'), 'radiacion'],
+    ];
+  }
+  const nota = fila.lluvia_sospechosa ? ' * (sospechosa excluida)' : '';
+  return [
+    ['Temperatura m\u00ednima', conUnidad(fila.t_min, 1, '\u00b0C'), 'temperatura'],
+    ['Temperatura promedio', conUnidad(fila.t_avg, 1, '\u00b0C'), 'temperatura'],
+    ['Temperatura m\u00e1xima', conUnidad(fila.t_max, 1, '\u00b0C'), 'temperatura'],
+    ['Lluvia total', conUnidad(fila.lluvia, 1, 'mm') + nota, 'lluvia'],
+    ['Humedad promedio', conUnidad(fila.h_avg, 0, '%'), 'humedad'],
+    ['Presi\u00f3n promedio', conUnidad(fila.p_avg, 1, 'hPa'), 'presion'],
+    ['Viento promedio', conUnidad(fila.v_avg, 1, 'm/s'), 'viento'],
+    ['Viento m\u00e1ximo', conUnidad(fila.v_max, 1, 'm/s'), 'viento'],
+    ['Radiaci\u00f3n promedio', conUnidad(fila.r_avg, 0, 'W/m\u00b2'), 'radiacion'],
+    ['Radiaci\u00f3n m\u00e1xima', conUnidad(fila.r_max, 0, 'W/m\u00b2'), 'radiacion'],
+    ['Lecturas', formatear(fila.n, 0), ''],
+  ];
+}
+
+function etiquetaFilaHistorial(h, i) {
+  const fila = h.filas[i];
+  const dia = () => `${h.dia} ${MESES_HIST[h.mes - 1]} ${h.anio}`;
+  if (h.nivel === 'crudos') return `${dia()}, ${(fila.t || '').slice(11, 16)}`;
+  if (h.nivel === 'hora') return `${dia()}, ${fila.etiqueta}`;
+  return fila.etiqueta;
+}
+
+// Linea vertical y globo con los numeros de la variable de la grafica.
+function mostrarGloboHistorial(bloque, i) {
+  const h = bloque._hist;
+  const lienzo = bloque.querySelector('.js-hist-lienzo');
+  const fila = hayValor(i) ? h.filas[i] : null;
+  if (!fila) { colocarGlobo(lienzo, null, null); return; }
+  colocarGlobo(lienzo, lienzo._hist, i, etiquetaFilaHistorial(h, i),
+    numerosHistorial(fila, h.nivel)
+      .filter(([, , variable]) => variable === h.var)
+      .map(([nombre, texto]) => `${nombre}: ${texto}`));
+}
+
+// Panel con todos los numeros de la fila elegida + fila marcada en la tabla.
+function pintarEleccionHistorial(bloque) {
+  const h = bloque._hist;
+  const detalle = bloque.querySelector('.js-hist-detalle');
+  const i = h.elegida;
+  bloque.querySelectorAll('.js-hist-tabla tbody tr').forEach((tr, k) =>
+    tr.classList.toggle('elegida', k === i));
+  mostrarGloboHistorial(bloque, i);
+
+  const fila = hayValor(i) ? h.filas[i] : null;
+  pintarPanelNumeros(detalle,
+    fila && `${bloque.dataset.nombre} \u00b7 ${etiquetaFilaHistorial(h, i)}`,
+    fila && numerosHistorial(fila, h.nivel),
+    'Haz clic en la gr\u00e1fica o en una fila de la tabla para ver todos sus n\u00fameros.',
+    () => elegirFilaHistorial(bloque, null));
+}
+
+function elegirFilaHistorial(bloque, i) {
+  bloque._hist.elegida = i;
+  pintarEleccionHistorial(bloque);
+}
+
+function initClicHistorial(bloque) {
+  const lienzo = bloque.querySelector('.js-hist-lienzo');
+  const tabla = bloque.querySelector('.js-hist-tabla');
+  initCursorGrafica(lienzo, {
+    geometria: () => lienzo._hist,
+    mostrar: i => mostrarGloboHistorial(bloque, i),
+    elegir: i => elegirFilaHistorial(bloque, i),
+    elegido: () => bloque._hist.elegida ?? null,
+  });
+  tabla.addEventListener('click', ev => {
+    const tr = ev.target.closest('tbody tr');
+    if (tr) elegirFilaHistorial(bloque, tr.sectionRowIndex);
+  });
+}
+
 /* ---------- arranque ---------- */
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -1087,16 +1556,9 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   document.querySelectorAll('.estacion-bloque').forEach(bloque => {
-    cargarSerie(bloque, 'temperatura');
+    initGraficaSerie(bloque);
+    cargarContexto(bloque);
     initHistorial(bloque);
-    bloque.querySelectorAll('.js-selector button').forEach(boton => {
-      boton.addEventListener('click', () => {
-        bloque.querySelectorAll('.js-selector button').forEach(b =>
-          b.classList.remove('activo'));
-        boton.classList.add('activo');
-        cargarSerie(bloque, boton.dataset.serie);
-      });
-    });
   });
 
   refrescar();
@@ -1108,289 +1570,9 @@ document.addEventListener('DOMContentLoaded', () => {
     clearTimeout(temporizador);
     temporizador = setTimeout(() => {
       document.querySelectorAll('.estacion-bloque').forEach(bloque => {
-        const activo = bloque.querySelector('.js-selector button.activo');
-        cargarSerie(bloque, activo ? activo.dataset.serie : 'temperatura');
+        pintarSerie(bloque);
         if (bloque._hist) renderGraficaHistorial(bloque);
       });
     }, 200);
   });
 });
-
-/* OVERRIDE: cada variable con su color y tipo de grafico propio. */
-function trazarSuave2(ctx, X, Y, seg, serie) {
-  ctx.beginPath();
-  seg.forEach((pt, i) => {
-    const px = X(new Date(pt.t).getTime());
-    const py = Y(pt[serie]);
-    if (i === 0) { ctx.moveTo(px, py); return; }
-    const ant = seg[i - 1];
-    const pax = X(new Date(ant.t).getTime());
-    const pay = Y(ant[serie]);
-    const cx = (pax + px) / 2;
-    ctx.bezierCurveTo(cx, pay, cx, py, px, py);
-  });
-}
-
-function trazarRecto2(ctx, X, Y, seg, serie) {
-  ctx.beginPath();
-  seg.forEach((pt, i) => {
-    const px = X(new Date(pt.t).getTime());
-    const py = Y(pt[serie]);
-    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-  });
-}
-
-function dibujarGrafica(lienzo, puntos, serie, etiqueta) {
-  const est = estiloDe(serie);
-  const ctx = lienzo.getContext('2d');
-  const dpr = window.devicePixelRatio || 1;
-  const ancho = lienzo.clientWidth;
-  const alto = lienzo.clientHeight;
-  lienzo.width = Math.max(1, Math.floor(ancho * dpr));
-  lienzo.height = Math.max(1, Math.floor(alto * dpr));
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, ancho, alto);
-  const margen = { arriba: 20, derecha: 16, abajo: 34, izquierda: 56 };
-  const w = ancho - margen.izquierda - margen.derecha;
-  const h = alto - margen.arriba - margen.abajo;
-  ctx.font = '11px "Segoe UI", sans-serif';
-  const vals = puntos.map(p => p[serie]).filter(v => v !== null && v !== undefined);
-  if (!puntos.length || !vals.length) {
-    ctx.fillStyle = '#94a3b8';
-    ctx.textAlign = 'center';
-    ctx.fillText('Sin datos', ancho / 2, alto / 2);
-    lienzo._stats = null;
-    return null;
-  }
-  let vmin = Math.min.apply(null, vals);
-  let vmax = Math.max.apply(null, vals);
-  if (vmin === vmax) { vmin -= 1; vmax += 1; }
-  const esBarras = est.tipo === 'barras';
-  const esPicos = est.tipo === 'picos';
-  if (esBarras || esPicos) vmin = Math.min(0, vmin);
-  const pad2 = (vmax - vmin) * 0.12;
-  vmin -= pad2; vmax += pad2;
-  lienzo._vminG = vmin;
-  const tiempos = puntos.map(p => new Date(p.t).getTime());
-  const tmin = Math.min.apply(null, tiempos);
-  const tmax = Math.max.apply(null, tiempos);
-  const rangoT = (tmax - tmin) || 1;
-  const X = t => margen.izquierda + ((t - tmin) / rangoT) * w;
-  const Y = v => margen.arriba + (1 - (v - vmin) / (vmax - vmin)) * h;
-  ctx.strokeStyle = '#334155';
-  ctx.lineWidth = 1;
-  ctx.fillStyle = '#94a3b8';
-  ctx.textAlign = 'right';
-  ctx.textBaseline = 'middle';
-  for (let i = 0; i <= 4; i++) {
-    const vv = vmin + ((vmax - vmin) * i) / 4;
-    const py = Y(vv);
-    ctx.globalAlpha = 0.35;
-    ctx.beginPath();
-    ctx.moveTo(margen.izquierda, py);
-    ctx.lineTo(margen.izquierda + w, py);
-    ctx.stroke();
-    ctx.globalAlpha = 1;
-    ctx.fillText(formatear(vv, 1), margen.izquierda - 8, py);
-  }
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'top';
-  ctx.fillStyle = est.color;
-  ctx.font = '600 12px "Segoe UI", sans-serif';
-  ctx.fillText(est.icono + '  ' + etiqueta, margen.izquierda, 2);
-  ctx.font = '11px "Segoe UI", sans-serif';
-  const segs = [];
-  let ac = [];
-  puntos.forEach(p => {
-    if (p[serie] === null || p[serie] === undefined) {
-      if (ac.length > 1) segs.push(ac);
-      ac = [];
-    } else { ac.push(p); }
-  });
-  if (ac.length > 1) segs.push(ac);
-  lienzo._segs = segs;
-  lienzo._X = X;
-  lienzo._Y = Y;
-  lienzo._margen = margen;
-  lienzo._w = w;
-  lienzo._h = h;
-  lienzo._estilo = est;
-  lienzo._serie = serie;
-  lienzo._vminG = vmin;
-  dibujarCuerpo(lienzo, puntos, serie);
-  return dibujarDetalles(lienzo, puntos, serie);
-}
-function dibujarCuerpo(lienzo, puntos, serie) {
-  const ctx = lienzo.getContext('2d');
-  const est = lienzo._estilo;
-  const X = lienzo._X;
-  const Y = lienzo._Y;
-  const margen = lienzo._margen;
-  const w = lienzo._w;
-  const h = lienzo._h;
-  const segs = lienzo._segs;
-  if (est.tipo === 'barras') {
-    const base = Y(lienzo._vminG);
-    const paso = w / Math.max(1, puntos.length);
-    const ab = Math.min(14, Math.max(2, paso * 0.62));
-    puntos.forEach(p => {
-      if (p[serie] === null || p[serie] === undefined || p[serie] <= 0) return;
-      const px = X(new Date(p.t).getTime());
-      const py = Y(p[serie]);
-      const g = ctx.createLinearGradient(0, py, 0, base);
-      g.addColorStop(0, est.color);
-      g.addColorStop(1, est.colorSuave);
-      ctx.fillStyle = g;
-      const bx = Math.min(Math.max(px - ab / 2, margen.izquierda), margen.izquierda + w - ab);
-      const bh = Math.max(1, base - py);
-      ctx.beginPath();
-      if (ctx.roundRect) ctx.roundRect(bx, py, ab, bh, [3, 3, 0, 0]);
-      else ctx.rect(bx, py, ab, bh);
-      ctx.fill();
-    });
-    return;
-  }
-  const baseY = est.tipo === 'picos' ? Y(0) : Y(lienzo._vminG);
-  segs.forEach(sg => {
-    if (est.tipo === 'linea') trazarRecto2(ctx, X, Y, sg, serie);
-    else trazarSuave2(ctx, X, Y, sg, serie);
-    const g = ctx.createLinearGradient(0, margen.arriba, 0, margen.arriba + h);
-    g.addColorStop(0, est.colorSuave);
-    g.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.save();
-    ctx.lineTo(X(new Date(sg[sg.length - 1].t).getTime()), baseY);
-    ctx.lineTo(X(new Date(sg[0].t).getTime()), baseY);
-    ctx.closePath();
-    ctx.fillStyle = g;
-    ctx.fill();
-    ctx.restore();
-  });
-  ctx.strokeStyle = est.color;
-  ctx.lineWidth = serie === 'presion_barometrica' ? 1.6 : 2.4;
-  ctx.lineJoin = 'round';
-  ctx.lineCap = 'round';
-  ctx.shadowColor = est.color;
-  ctx.shadowBlur = 8;
-  segs.forEach(sg => {
-    if (est.tipo === 'linea') trazarRecto2(ctx, X, Y, sg, serie);
-    else trazarSuave2(ctx, X, Y, sg, serie);
-    ctx.stroke();
-  });
-  ctx.shadowBlur = 0;
-}
-
-function dibujarDetalles(lienzo, puntos, serie) {
-  const ctx = lienzo.getContext('2d');
-  const est = lienzo._estilo;
-  const X = lienzo._X;
-  const Y = lienzo._Y;
-  const margen = lienzo._margen;
-  const w = lienzo._w;
-  const h = lienzo._h;
-  const vals = puntos.map(p => p[serie]).filter(v => v !== null && v !== undefined);
-  if (!vals.length) return null;
-  const suma = vals.reduce((a, b) => a + b, 0);
-  const stats = {
-    min: Math.min.apply(null, vals),
-    max: Math.max.apply(null, vals),
-    avg: suma / vals.length,
-    total: suma
-  };
-  lienzo._stats = stats;
-  const esBarras = est.tipo === 'barras';
-  const marcar = (b, r, rel) => {
-    const p = puntos.find(q => q[serie] === b);
-    if (!p) return;
-    const px = X(new Date(p.t).getTime());
-    const py = Y(b);
-    ctx.beginPath(); ctx.arc(px, py, r + 3, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(255,255,255,0.25)'; ctx.fill();
-    ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2);
-    ctx.fillStyle = rel; ctx.fill();
-    ctx.lineWidth = 2; ctx.strokeStyle = '#0b0a1f'; ctx.stroke();
-  };
-  if (!esBarras && serie === 'presion_barometrica') {
-    ctx.save();
-    ctx.setLineDash([6, 5]);
-    ctx.strokeStyle = est.color;
-    ctx.globalAlpha = 0.7;
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.moveTo(margen.izquierda, Y(stats.avg));
-    ctx.lineTo(margen.izquierda + w, Y(stats.avg));
-    ctx.stroke();
-    ctx.restore();
-    ctx.fillStyle = est.color;
-    ctx.textAlign = 'right';
-    ctx.textBaseline = 'bottom';
-    ctx.fillText('prom ' + formatear(stats.avg, 1), margen.izquierda + w - 2, Y(stats.avg) - 6);
-  }
-  if (!esBarras && serie === 'temperatura') {
-    marcar(stats.max, 4, '#ef4444');
-    marcar(stats.min, 4, est.color);
-  } else if (!esBarras && serie === 'radiacion_solar') {
-    marcar(stats.max, 5, '#fde047');
-  } else if (!esBarras) {
-    for (let i = puntos.length - 1; i >= 0; i--) {
-      if (puntos[i][serie] !== null && puntos[i][serie] !== undefined) {
-        const px = X(new Date(puntos[i].t).getTime());
-        const py = Y(puntos[i][serie]);
-        ctx.beginPath(); ctx.arc(px, py, 4, 0, Math.PI * 2);
-        ctx.fillStyle = est.color; ctx.fill();
-        ctx.lineWidth = 2; ctx.strokeStyle = '#fff'; ctx.stroke();
-        break;
-      }
-    }
-  }
-  ctx.fillStyle = '#94a3b8';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'top';
-  const tiempos = puntos.map(p => new Date(p.t).getTime());
-  const tmin = Math.min.apply(null, tiempos);
-  const tmax = Math.max.apply(null, tiempos);
-  const rangoT = (tmax - tmin) || 1;
-  for (let i = 0; i < 6; i++) {
-    const t = tmin + (rangoT * i) / 5;
-    const px = X(t);
-    const f = new Date(t);
-    const hh = f.getHours();
-    const ap = hh >= 12 ? 'p. m.' : 'a. m.';
-    const h12 = hh % 12 === 0 ? 12 : hh % 12;
-    const mm = String(f.getMinutes()).padStart(2, '0');
-    ctx.fillText(h12 + ':' + mm + ' ' + ap, px, margen.arriba + h + 8);
-  }
-  return stats;
-}
-
-
-/* OVERRIDE 2: pie con min/max/prom + color del boton activo. */
-(function () {
-  const _orig = dibujarGrafica;
-  window.dibujarGrafica = function (lienzo, puntos, serie, etiqueta) {
-    const r = _orig(lienzo, puntos, serie, etiqueta);
-    try {
-      const tarjeta = lienzo.closest('.grafica-tarjeta');
-      const est = typeof estiloDe === 'function' ? estiloDe(serie) : null;
-      if (tarjeta && est) tarjeta.style.setProperty('--acento-serie', est.color);
-      if (tarjeta) {
-        tarjeta.querySelectorAll('.js-selector button').forEach(b => {
-          const on = b.dataset.serie === serie;
-          b.classList.toggle('activo', on);
-        });
-        const statsEl = tarjeta.querySelector('.js-stats');
-        const st = lienzo._stats || r;
-        if (statsEl && st) {
-          if (serie === 'precipitacion') {
-            statsEl.textContent = 'Total: ' + formatear(st.total, 1) + ' mm  |  Max: ' + formatear(st.max, 1) + ' mm';
-          } else {
-            statsEl.textContent = 'Min: ' + formatear(st.min, est.dec) + ' ' + est.unidad +
-              '  |  Max: ' + formatear(st.max, est.dec) + ' ' + est.unidad +
-              '  |  Prom: ' + formatear(st.avg, est.dec) + ' ' + est.unidad;
-          }
-          statsEl.title = est.detalle || '';
-        }
-      }
-    } catch (e) { /* no rompe la grafica */ }
-    return r;
-  };
-})();

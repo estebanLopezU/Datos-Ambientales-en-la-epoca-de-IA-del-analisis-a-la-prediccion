@@ -4,18 +4,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Estaciones meteorologicas - UNAL Manizales</title>
+  <title>Estaciones meteorol&oacute;gicas - UNAL Manizales</title>
 
-  <!-- Precarga de las fotos de fondo (copias locales en static/img,
-       descargadas de Wikimedia Commons, CC) -->
-  <link rel="preload" as="image" href="{% static 'img/nubia.png' %}">
-  <link rel="preload" as="image" href="{% static 'img/palogrande.png' %}">
-  <link rel="preload" as="image" href="{% static 'img/cable.png' %}">
-  <link rel="preload" as="image" href="{% static 'img/mzl.jpg' %}">
-  <link rel="preload" as="image" href="{% static 'img/biblio.jpg' %}">
-  <link rel="preload" as="image" href="{% static 'img/palogrande2.jpg' %}">
-
-  <link rel="stylesheet" href="{% static 'css/dashboard.css' %}">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2322d3ee'/%3E%3Ctext x='16' y='21' font-size='14' font-family='sans-serif' font-weight='bold' text-anchor='middle'%3EUN%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="{% static 'css/dashboard.css' %}?v={{ version_estaticos }}">
   <!-- Leaflet para el mapa de las estaciones -->
   <link rel="stylesheet"
         href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
@@ -70,7 +62,7 @@
       <button type="button" class="menu-item" data-ir="arriba">
         <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M10 3a6 6 0 0 0-6 6c0 5-2 6-2 6h16s-2-1-2-6a6 6 0 0 0-6-6z"/><path d="M8 18a2 2 0 0 0 4 0"/></svg>
         Estado
-        <span class="insignia" id="insignia-estado">2</span>
+        <span class="insignia" id="insignia-estado" title="Estaciones sin datos recientes" hidden></span>
       </button>
       <a class="menu-item" href="/ambient/" style="text-decoration:none">
         <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 12a8 8 0 0 1 16 0"/><path d="M10 12V4"/></svg>
@@ -85,7 +77,7 @@
 
   <header class="encabezado">
     <div>
-      <h1>Estaciones meteorologicas</h1>
+      <h1>Estaciones meteorol&oacute;gicas</h1>
       <div class="sub">
         Universidad Nacional de Colombia &mdash; sede Manizales
         &middot; ventana de {{ ventana_horas }} h
@@ -131,12 +123,12 @@
     <div class="estacion-titulo">
       <div class="heroe">
         <div class="heroe-grados">
-          <span class="js-valor" data-campo="temperatura" data-dec="1">{{ tarjeta.ultima.temperatura|default:"--"|floatformat:1 }}</span><span class="heroe-unidad">&deg;C</span>
+          <span class="js-valor" data-campo="temperatura" data-dec="1">{{ tarjeta.ultima.temperatura|floatformat:1|default:"--" }}</span><span class="heroe-unidad">&deg;C</span>
         </div>
         <div class="heroe-info">
           <strong>{{ tarjeta.estacion.nombre }}</strong>
           <span>estaci&oacute;n {{ tarjeta.estacion.codigo }} &middot; ventana de {{ ventana_horas }} h</span>
-          <span class="heroe-hora js-actualizado">Actualizado: --</span>
+          <span class="heroe-hora js-hora-lectura">{% if tarjeta.ultima %}Lectura: {{ tarjeta.ultima.timestamp|date:"d/m/Y H:i" }}{% endif %}</span>
           <span class="heroe-registro js-registro">Registro{% if tarjeta.derivados %}: {{ tarjeta.derivados.hace }}{% endif %}</span>
         </div>
       </div>
@@ -144,12 +136,12 @@
     </div>
 
     {% if not tarjeta.ultima %}
-      <div class="sin-datos">Esta estacion aun no tiene lecturas.</div>
+      <div class="sin-datos">Esta estaci&oacute;n a&uacute;n no tiene lecturas.</div>
     {% else %}
 
     {% if tarjeta.modo == "reciente" %}
     <div class="aviso">
-      Los datos no estan en vivo: se muestran las 24 h anteriores a la ultima
+      Los datos no est&aacute;n en vivo: se muestran las 24 h anteriores a la &uacute;ltima
       lectura guardada ({{ tarjeta.ultima.timestamp|date:"Y-m-d H:i" }}).
     </div>
     {% endif %}
@@ -159,14 +151,14 @@
       <div class="tarjeta destacada tarjeta--temp {% if tarjeta.ultima.temperatura is None %}vacio{% endif %}">
         <div class="etiqueta"><span class="ico">&#9728;</span><span>Temperatura</span></div>
         <div class="valor js-valor" data-campo="temperatura" data-dec="1">
-          {{ tarjeta.ultima.temperatura|default:"--"|floatformat:1 }}<span class="unidad">&deg;C</span>
+          {{ tarjeta.ultima.temperatura|floatformat:1|default:"--" }}<span class="unidad">&deg;C</span>
         </div>
         <div class="pie">Max 24 h:
           <span class="js-resumen" data-campo="t_max" data-dec="1">
-            {{ tarjeta.resumen_24h.t_max|default:"--"|floatformat:1 }}</span>
+            {{ tarjeta.resumen_24h.t_max|floatformat:1|default:"--" }}</span>
           &middot; Min:
           <span class="js-resumen" data-campo="t_min" data-dec="1">
-            {{ tarjeta.resumen_24h.t_min|default:"--"|floatformat:1 }}</span>
+            {{ tarjeta.resumen_24h.t_min|floatformat:1|default:"--" }}</span>
         </div>
         <div class="pie">Hoy:
           {% if tarjeta.derivados.t_max_hoy is None %}&mdash;{% else %}<span class="js-deriv" data-deriv="t_max_hoy" data-dec="1" data-sufijo="&deg;">{{ tarjeta.derivados.t_max_hoy|floatformat:1 }}&deg;</span>{% endif %}
@@ -180,11 +172,11 @@
       <div class="tarjeta tarjeta--hum {% if tarjeta.ultima.humedad_relativa is None %}vacio{% endif %}">
         <div class="etiqueta"><span class="ico">&#9780;</span><span>Humedad</span></div>
         <div class="valor js-valor" data-campo="humedad_relativa" data-dec="0">
-          {{ tarjeta.ultima.humedad_relativa|default:"--"|floatformat:0 }}<span class="unidad">%</span>
+          {{ tarjeta.ultima.humedad_relativa|floatformat:0|default:"--" }}<span class="unidad">%</span>
         </div>
         <div class="pie">Promedio de la ventana:
           <span class="js-resumen" data-campo="h_avg" data-dec="0">
-            {{ tarjeta.resumen_24h.h_avg|default:"--"|floatformat:0 }}</span> %
+            {{ tarjeta.resumen_24h.h_avg|floatformat:0|default:"--" }}</span> %
           &middot; Roc&iacute;o:
           {% if tarjeta.derivados.punto_rocio is None %}&mdash;{% else %}<span class="js-deriv" data-deriv="punto_rocio" data-dec="1" data-sufijo="&deg;">{{ tarjeta.derivados.punto_rocio|floatformat:1 }}&deg;</span>{% endif %}
           &middot; ayer
@@ -195,7 +187,7 @@
       <div class="tarjeta tarjeta--viento {% if tarjeta.ultima.velocidad_viento is None %}vacio{% endif %}">
         <div class="etiqueta"><span class="ico">&#8646;</span><span>Viento</span></div>
         <div class="valor js-valor" data-campo="velocidad_viento" data-dec="1">
-          {{ tarjeta.ultima.velocidad_viento|default:"--"|floatformat:1 }}<span class="unidad">m/s</span>
+          {{ tarjeta.ultima.velocidad_viento|floatformat:1|default:"--" }}<span class="unidad">m/s</span>
         </div>
         <div class="brujula">
           <svg width="64" height="64" viewBox="0 0 80 80" aria-hidden="true">
@@ -225,12 +217,12 @@
           </svg>
           <div class="datos">
             <div><strong class="js-valor" data-campo="direccion_viento" data-dec="0">
-              {{ tarjeta.ultima.direccion_viento|default:"--"|floatformat:0 }}</strong>&deg;
+              {{ tarjeta.ultima.direccion_viento|floatformat:0|default:"--" }}</strong>&deg;
               <span class="js-rosa"></span>
             </div>
             <div>Max de la ventana:
               <span class="js-resumen" data-campo="v_max" data-dec="1">
-                {{ tarjeta.resumen_24h.v_max|default:"--"|floatformat:1 }}</span> m/s
+                {{ tarjeta.resumen_24h.v_max|floatformat:1|default:"--" }}</span> m/s
             </div>
             <div>Fuerza
               <span class="js-deriv" data-deriv="beaufort">{{ tarjeta.derivados.beaufort|default_if_none:"--" }}</span>
@@ -244,21 +236,21 @@
       </div>
 
       <div class="tarjeta tarjeta--lluvia {% if tarjeta.ultima.precipitacion is None %}vacio{% endif %}">
-        <div class="etiqueta"><span class="ico">&#9730;</span><span>Precipitacion</span></div>
+        <div class="etiqueta"><span class="ico">&#9730;</span><span>Precipitaci&oacute;n</span></div>
         <div class="valor js-valor" data-campo="precipitacion" data-dec="1">
-          {{ tarjeta.ultima.precipitacion|default:"--"|floatformat:1 }}<span class="unidad">mm</span>
+          {{ tarjeta.ultima.precipitacion|floatformat:1|default:"--" }}<span class="unidad">mm</span>
         </div>
         <div class="pie">Hoy:
           <span class="js-deriv" data-deriv="lluvia_dia" data-dec="1">{{ tarjeta.derivados.lluvia_dia|floatformat:1 }}</span> mm
-          &middot; ultima hora:
+          &middot; &uacute;ltima hora:
           <span class="js-deriv" data-deriv="lluvia_1h" data-dec="2">{{ tarjeta.derivados.lluvia_1h|floatformat:2 }}</span> mm
         </div>
       </div>
 
       <div class="tarjeta tarjeta--presion {% if tarjeta.ultima.presion_barometrica is None %}vacio{% endif %}">
-        <div class="etiqueta"><span class="ico">&#9673;</span><span>Presion</span></div>
+        <div class="etiqueta"><span class="ico">&#9673;</span><span>Presi&oacute;n</span></div>
         <div class="valor js-valor" data-campo="presion_barometrica" data-dec="1">
-          {{ tarjeta.ultima.presion_barometrica|default:"--"|floatformat:1 }}<span class="unidad">hPa</span>
+          {{ tarjeta.ultima.presion_barometrica|floatformat:1|default:"--" }}<span class="unidad">hPa</span>
         </div>
         <div class="pie">Tendencia 3 h:
           <span class="js-deriv" data-deriv="presion_tendencia_txt">{{ tarjeta.derivados.presion_tendencia_txt|default:"--" }}</span> hPa/h
@@ -266,20 +258,20 @@
         </div>
         <div class="pie">Promedio de la ventana:
           <span class="js-resumen" data-campo="p_avg" data-dec="1">
-            {{ tarjeta.resumen_24h.p_avg|default:"--"|floatformat:1 }}</span> hPa
+            {{ tarjeta.resumen_24h.p_avg|floatformat:1|default:"--" }}</span> hPa
         </div>
       </div>
 
       <div class="tarjeta tarjeta--rad {% if tarjeta.ultima.radiacion_solar is None %}vacio{% endif %}">
-        <div class="etiqueta"><span class="ico">&#9729;</span><span>Radiacion solar</span></div>
+        <div class="etiqueta"><span class="ico">&#9729;</span><span>Radiaci&oacute;n solar</span></div>
         <div class="valor js-valor" data-campo="radiacion_solar" data-dec="0">
-          {{ tarjeta.ultima.radiacion_solar|default:"--"|floatformat:0 }}<span class="unidad">W/m&sup2;</span>
+          {{ tarjeta.ultima.radiacion_solar|floatformat:0|default:"--" }}<span class="unidad">W/m&sup2;</span>
         </div>
         <div class="pie">Max de la ventana:
           <span class="js-resumen" data-campo="r_max" data-dec="0">
-            {{ tarjeta.resumen_24h.r_max|default:"--"|floatformat:0 }}</span> W/m&sup2;
+            {{ tarjeta.resumen_24h.r_max|floatformat:0|default:"--" }}</span> W/m&sup2;
           &middot; Hoy:
-          {% if tarjeta.derivados.rad_pico_hoy is None %}&mdash;{% else %}<span class="js-deriv" data-deriv="rad_pico_hoy" data-dec="0">{{ tarjeta.derivados.rad_pico_hoy }}</span>{% endif %}
+          {% if tarjeta.derivados.rad_pico_hoy is None %}&mdash;{% else %}<span class="js-deriv" data-deriv="rad_pico_hoy" data-dec="0">{{ tarjeta.derivados.rad_pico_hoy|floatformat:0 }}</span>{% endif %}
           pico, <span class="js-deriv" data-deriv="rad_total_hoy" data-dec="0">{{ tarjeta.derivados.rad_total_hoy }}</span> kJ/m&sup2;
         </div>
       </div>
@@ -324,26 +316,52 @@
       </div>
     </div>
 
-    <!-- Grafica de la ventana de 24 h -->
+    <!-- Contexto: ultimos 30 dias frente a otros anios -->
+      <section class="contexto-tarjeta">
+        <h3>&Uacute;ltimos 30 d&iacute;as frente a lo normal</h3>
+        <p class="contexto-periodo js-contexto-periodo"></p>
+        <div class="contexto-rejilla js-contexto">cargando&hellip;</div>
+      </section>
+
+      <!-- Grafica principal: 24 h, 7 o 30 dias -->
     <div class="grafica-tarjeta zona-grafica">
       <div class="grafica-cabecera">
-        <h3 class="js-titulo-grafica">Ultimas {{ ventana_horas }} horas</h3>
+        <h3 class="js-titulo-grafica">&Uacute;ltimas {{ ventana_horas }} horas</h3>
         <div class="selector js-selector">
           <button type="button" data-serie="temperatura" class="activo" style="--c:#fb7185">🌡️ Temperatura</button>
           <button type="button" data-serie="humedad_relativa" style="--c:#38bdf8">💧 Humedad</button>
           <button type="button" data-serie="precipitacion" style="--c:#22d3ee">🌧️ Lluvia</button>
-          <button type="button" data-serie="presion_barometrica" style="--c:#a78bfa">🧭 Presion</button>
-          <button type="button" data-serie="radiacion_solar" style="--c:#fbbf24">☀️ Radiacion</button>
+          <button type="button" data-serie="presion_barometrica" style="--c:#a78bfa">🧭 Presi&oacute;n</button>
+          <button type="button" data-serie="velocidad_viento" style="--c:#5eead4">🌬️ Viento</button>
+          <button type="button" data-serie="radiacion_solar" style="--c:#fbbf24">☀️ Radiaci&oacute;n</button>
         </div>
       </div>
-      <div class="lienzo-wrap">
-        <canvas class="js-lienzo"></canvas>
-      </div>
+        <div class="grafica-opciones">
+          <div class="selector js-rango" role="group" aria-label="Rango de la gr&aacute;fica">
+            <button type="button" data-dias="1" class="activo">24 h</button>
+            <button type="button" data-dias="7">7 d&iacute;as</button>
+            <button type="button" data-dias="30">30 d&iacute;as</button>
+          </div>
+          {% for otra in tarjetas %}{% if otra.ultima and otra.estacion.codigo != tarjeta.estacion.codigo %}
+          <label class="comparar">
+            <input type="checkbox" class="js-comparar" value="{{ otra.estacion.codigo }}">
+            Comparar con {{ otra.estacion.nombre }}
+          </label>
+          {% endif %}{% endfor %}
+        </div>
+        <div class="lienzo-wrap">
+          <canvas class="js-lienzo" tabindex="0" role="img"
+                  aria-label="Gr&aacute;fica: clic o flechas izquierda y derecha para ver los n&uacute;meros"></canvas>
+          <div class="hist-guia" hidden></div>
+          <div class="hist-globo" hidden></div>
+        </div>
       <div class="grafica-pie">
         <span class="js-puntos">&mdash;</span>
         <span class="js-stats">&mdash;</span>
+          <span class="js-stats-otra" hidden></span>
         <span class="js-actualizado">&mdash;</span>
       </div>
+        <div class="hist-detalle js-serie-detalle" aria-live="polite"></div>
     </div>
 
     <!-- ============ Historial y estadisticas ============ -->
@@ -388,9 +406,14 @@
           </div>
         </div>
         <div class="lienzo-wrap hist-lienzo-wrap">
-          <canvas class="js-hist-lienzo"></canvas>
+          <canvas class="js-hist-lienzo" tabindex="0" role="img"
+                    aria-label="Gr&aacute;fica del historial: clic o flechas izquierda y derecha para ver los n&uacute;meros"></canvas>
+            <div class="hist-guia" hidden></div>
+            <div class="hist-globo" hidden></div>
         </div>
         <div class="historial-leyenda js-hist-leyenda"></div>
+          <div class="hist-detalle js-hist-detalle" aria-live="polite"></div>
+          <div class="historial-avisos js-hist-avisos"></div>
       </div>
 
       <!-- Resumen global del periodo elegido -->
@@ -402,6 +425,8 @@
       <div class="historial-pie js-hist-info">
         Explora a&ntilde;o &rarr; mes &rarr; d&iacute;a &rarr; hora. La lluvia
         es el acumulado de lecturas de 5 min; los huecos largos no se rellenan.
+          &ldquo;--&rdquo; indica un dato que la estaci&oacute;n no registr&oacute; o que no
+          fue suministrado; &ldquo;*&rdquo;, lluvia con valores sospechosos excluidos.
       </div>
     </section>
 
@@ -440,6 +465,9 @@
         modelo Open-Meteo (no las miden las estaciones) y se etiquetan como
         tal. El <em>&iacute;ndice UV</em> se estima a partir de la
         radiaci&oacute;n solar.
+        Fotos de fondo:
+        <a href="https://commons.wikimedia.org/wiki/Category:Universidad_Nacional_de_Colombia,_Manizales"
+           target="_blank" rel="noopener">Wikimedia Commons (CC)</a>.
       </div>
       <div class="pie-col">
         <h4>API</h4>
@@ -449,6 +477,8 @@
         <code>GET /api/v1/estaciones/serie/?estacion=24</code><br>
         Pron&oacute;stico:
         <code>GET /api/v1/estaciones/pronostico/?estacion=24</code><br>
+        Contexto:
+        <code>GET /api/v1/estaciones/contexto/?estacion=24</code><br>
         Historial:
         <code>GET /api/v1/estaciones/historial/?estacion=24</code>
       </div>
@@ -464,7 +494,7 @@
 </div><!-- /.app -->
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-<script src="{% static 'js/dashboard.js' %}"></script>
+<script src="{% static 'js/dashboard.js' %}?v={{ version_estaticos }}"></script>
 </body>
 </html>
 
