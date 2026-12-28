@@ -14,12 +14,13 @@ function nodo(etq, clase, texto) {
 
 function pintar(consolas) {
   caja.replaceChildren(...consolas.map((c) => {
-    const a = nodo('a', 'consola');
+    const a = nodo('a', 'consola panel');
     a.href = '/ambient/?consola=' + encodeURIComponent(c.device_id);
     const t = nodo('div', 'titulo');
-    t.append(nodo('h2', '', c.nombre), nodo('span',
-      'estado ' + (c.en_linea ? 'vivo' : 'mal'),
-      c.en_linea ? '● En vivo' : '○ Desconectada'));
+    const estado = nodo('span', 'estado');
+    estado.append(nodo('span', 'punto ' + (c.en_linea ? 'vivo' : 'muerto')),
+      c.en_linea ? 'En vivo' : 'Desconectada');
+    t.append(nodo('h2', '', c.nombre), estado);
     const fecha = c.timestamp && new Date(c.timestamp).toLocaleString('es-CO',
       { timeZone: 'America/Bogota', dateStyle: 'long', timeStyle: 'short' });
     const d = nodo('div', 'datos');

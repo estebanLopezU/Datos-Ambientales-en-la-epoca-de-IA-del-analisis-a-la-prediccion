@@ -42,21 +42,20 @@ function hace(seg) {
 
 // ---------- Estado de la conexion ----------
 const ESTADOS = {
-  reporte: ['vivo', '● En vivo'],
-  red: ['alerta', '▲ Encendida, sin enviar datos'],
-  'sin-red': ['mal', '○ Desconectada'],
-  desconocido: ['mal', '○ Desconectada'],
-  nunca: ['mal', '○ Sin datos todavía'],
+  reporte: ['vivo', 'En vivo'],
+  red: ['viejo', 'Encendida, sin enviar datos'],
+  'sin-red': ['muerto', 'Desconectada'],
+  desconocido: ['muerto', 'Desconectada'],
+  nunca: ['muerto', 'Sin datos todavía'],
 };
 
 function pintarEstado(j) {
   const motivo = j.disponible ? j.motivo : 'nunca';
   const [clase, texto] = ESTADOS[motivo] || ESTADOS.desconocido;
-  $('estado').className = 'estado ' + clase;
+  $('estado-punto').className = 'punto ' + clase;
   if ($('estado').textContent !== texto) $('estado').textContent = texto;
   const aviso = $('aviso');
   aviso.hidden = motivo === 'reporte';
-  aviso.classList.toggle('alerta', motivo === 'red');
   if (motivo === 'nunca') {
     $('aviso-titulo').textContent = `${CONSOLA} todavía no ha enviado datos`;
     $('aviso-texto').textContent = 'Cuando se conecte, sus lecturas aparecerán aquí.';
@@ -73,9 +72,12 @@ function pintarEstado(j) {
 
 // ---------- Sensores ----------
 const COLOR = {
-  temp: '#fb7185', hum: '#38bdf8', viento: '#5eead4', lluvia: '#60a5fa',
-  sol: '#fbbf24', presion: '#a78bfa', interior: '#fb923c',
+  temp: '--v-temp', hum: '--v-hum', viento: '--v-viento', lluvia: '--v-lluvia',
+  sol: '--v-rad', presion: '--v-presion', interior: '--v-interior', uv: '--v-uv',
 };
+/** Color del tema actual (claro u oscuro), definido en base.css. */
+const tinta = (nombre) =>
+  getComputedStyle(document.documentElement).getPropertyValue(nombre).trim();
 const NOMBRES = {
   presion_barometrica: 'presión relativa', presion_absoluta: 'presión absoluta',
   temperatura_interior: 'temperatura interior', humedad_interior: 'humedad interior',
@@ -85,12 +87,14 @@ const NOMBRES = {
 };
 
 function tarjeta(titulo, color, valor, dec, unidad, filas, extra) {
-  const p = nodo('span', 'punto'); p.style.background = color;
+  const p = nodo('span', 'punto-color');
   const cifra = nodo('div', 'cifra', num(valor, dec), nodo('small', '', unidad));
   const dl = nodo('dl');
   filas.forEach(([k, v]) => { if (v && v !== '--') dl.append(nodo('dt', '', k), nodo('dd', '', v)); });
-  return nodo('article', 'tarjeta', nodo('h3', '', p, titulo),
+  const caja = nodo('article', 'tarjeta', nodo('h3', 'tarjeta-cab', p, titulo),
     extra ? nodo('div', 'viento-fila', cifra, extra) : cifra, dl);
+  caja.style.setProperty('--c', `var(${color})`);
+  return caja;
 }
 
 function brujula(grados, rumbo) {
@@ -101,14 +105,12 @@ function brujula(grados, rumbo) {
   };
   const svg = crear('svg', { viewBox: '0 0 60 60', class: 'brujula', role: 'img',
     'aria-label': `Viene del ${rumbo}` });
-  svg.append(crear('circle', { cx: 30, cy: 30, r: 27, fill: 'none',
-    stroke: '#3a5880', 'stroke-width': 2 }));
-  const n = crear('text', { x: 30, y: 13, 'text-anchor': 'middle',
-    'font-size': 9, fill: '#9fb2cc' });
+  svg.append(crear('circle', { cx: 30, cy: 30, r: 27 }));
+  const n = crear('text', { x: 30, y: 13 });
   n.textContent = 'N';
   // La flecha apunta hacia donde va el viento; el rumbo dice de donde viene.
   svg.append(n, crear('path', { d: 'M30 46 L23 24 L30 29 L37 24 Z',
-    fill: COLOR.viento, transform: `rotate(${grados} 30 30)` }));
+    transform: `rotate(${grados} 30 30)` }));
   return svg;
 }
 
@@ -125,10 +127,10 @@ function pintarSensores(j) {
   const lista = [
     tarjeta('Temperatura', COLOR.temp, j.temperatura, 1, '°C', [
       ['Sensación', con(j.sensacion, 1, '°C')],
-      ['Punto de rocío', con(j.rocio, 1, '°C')],
       [`Máxima ${cuando}`, con(d.temp_max, 1, '°C')],
       [`Mínima ${cuando}`, con(d.temp_min, 1, '°C')]]),
-    tarjeta('Humedad', COLOR.hum, j.humedad_relativa, 0, '%', []),
+    tarjeta('Humedad', COLOR.hum, j.humedad_relativa, 0, '%', [
+      ['Punto de rocío', con(j.rocio, 1, '°C')]]),
     tarjeta('Viento', COLOR.viento, kmh(j.velocidad_viento), 1, 'km/h', [
       ['Viene del', j.rumbo && `${j.rumbo} (${num(j.direccion_viento, 0)}°)`],
       ['Racha', con(kmh(j.racha_viento), 1, 'km/h')],
@@ -169,10 +171,10 @@ const GRAFICAS = [
   { k: 'velocidad_viento', t: 'Viento', u: 'km/h', dec: 1, c: COLOR.viento, f: 3.6, cero: true,
     extra: { k: 'racha_viento', t: 'racha', f: 3.6 } },
   { k: 'radiacion_solar', t: 'Radiación solar', u: 'W/m²', dec: 0, c: COLOR.sol, cero: true },
-  { k: 'indice_uv', t: 'Índice UV', u: '', dec: 1, c: '#e879f9', cero: true },
+  { k: 'indice_uv', t: 'Índice UV', u: '', dec: 1, c: COLOR.uv, cero: true },
   { k: 'lluvia_dia', t: 'Lluvia acumulada del día', u: 'mm', dec: 1, c: COLOR.lluvia, cero: true },
   { k: 'presion_barometrica', t: 'Presión a nivel del mar', u: 'hPa', dec: 1, c: COLOR.presion },
-  { k: 'presion_absoluta', t: 'Presión del lugar', u: 'hPa', dec: 1, c: '#c4b5fd' },
+  { k: 'presion_absoluta', t: 'Presión del lugar', u: 'hPa', dec: 1, c: COLOR.presion },
   { k: 'temperatura_interior', t: 'Temperatura interior', u: '°C', dec: 1, c: COLOR.interior },
 ];
 let serie = { puntos: [], dias: [] }, vistas = [], cursor = null, fijado = false;
@@ -193,7 +195,8 @@ function marcas(lo, hi, n) {
 function crearGraficas() {
   const con_dato = GRAFICAS.filter((g) => serie.puntos.some((p) => p[g.k] != null));
   vistas = con_dato.map((g) => {
-    const punto = nodo('span', 'punto'); punto.style.background = g.c;
+    const punto = nodo('span', 'punto-color');
+    punto.style.setProperty('--c', `var(${g.c})`);
     const valor = nodo('span', 'valor'), pie = nodo('div', 'pie');
     const cv = nodo('canvas');
     cv.tabIndex = 0;
@@ -262,7 +265,8 @@ function dibujar(v) {
   cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
   const c = cv.getContext('2d');
   c.setTransform(dpr, 0, 0, dpr, 0, 0);
-  c.font = '11px "Segoe UI", sans-serif';
+  c.font = '12px "Segoe UI", system-ui, sans-serif';
+  const color = tinta(g.c), suave = tinta('--texto-suave');
 
   const extra = g.extra && serie.puntos.some((p) => p[g.extra.k] != null)
     ? { ...g, ...g.extra } : null;
@@ -283,8 +287,8 @@ function dibujar(v) {
   const Y = (y) => arr + (hi - y) / (hi - lo) * (H - arr - aba);
   v.x = X;
 
-  c.fillStyle = '#9fb2cc'; c.lineWidth = 1; c.textBaseline = 'middle';
-  c.strokeStyle = 'rgba(159,178,204,.16)'; c.textAlign = 'right';
+  c.fillStyle = suave; c.lineWidth = 1; c.textBaseline = 'middle';
+  c.strokeStyle = tinta('--rejilla'); c.textAlign = 'right';
   ejeY.forEach((m) => {
     c.beginPath(); c.moveTo(izq, Y(m)); c.lineTo(W - der, Y(m)); c.stroke();
     c.fillText(num(m, dec), izq - 6, Y(m));
@@ -308,8 +312,8 @@ function dibujar(v) {
     }
   }
 
-  const linea = (def, ancho, guion, color) => {
-    c.strokeStyle = color; c.fillStyle = color; c.lineWidth = ancho;
+  const linea = (def, ancho, guion, trazo) => {
+    c.strokeStyle = trazo; c.fillStyle = trazo; c.lineWidth = ancho;
     c.lineJoin = 'round'; c.setLineDash(guion);
     trozos(def).forEach((tr) => {
       c.beginPath();
@@ -319,19 +323,19 @@ function dibujar(v) {
     });
     c.setLineDash([]);
   };
-  if (extra) linea(extra, 1.5, [4, 4], 'rgba(94,234,212,.65)');
-  linea(g, 2, [], g.c);
+  if (extra) linea(extra, 1.5, [4, 4], suave);
+  linea(g, 2, [], color);
 
   // Encabezado: el valor bajo el cursor o el resumen del periodo.
   const p = cursor == null ? null : serie.puntos[cursor];
   const u = g.u ? ' ' + g.u : '';
   if (p) {
-    c.strokeStyle = 'rgba(232,238,247,.6)'; c.lineWidth = 1;
+    c.strokeStyle = suave; c.lineWidth = 1;
     c.beginPath(); c.moveTo(X(p.ms), arr); c.lineTo(X(p.ms), H - aba); c.stroke();
     const y = valorDe(g, p);
     if (y != null) {
       c.beginPath(); c.arc(X(p.ms), Y(y), 5, 0, 7);
-      c.fillStyle = g.c; c.fill(); c.lineWidth = 2; c.strokeStyle = '#16263f'; c.stroke();
+      c.fillStyle = color; c.fill(); c.lineWidth = 2; c.strokeStyle = tinta('--panel'); c.stroke();
     }
     v.valor.textContent = y == null ? 'sin dato' : num(y, g.dec) + u;
   } else {
@@ -450,27 +454,29 @@ function tira(datos, celda) {
 }
 
 async function cargarPronostico() {
-  const caja = $('ahora');
+  const caja = $('ahora'), detalle = $('pronostico');
   let j = null;
   try { j = await pedir('/api/v1/ambient/pronostico/'); } catch (e) { /* se avisa abajo */ }
   if (!j || !j.ok) {
-    if (!clima) caja.textContent = 'No hay conexión con Open-Meteo. Se reintenta solo.';
+    if (!clima) {
+      caja.textContent = 'No hay conexión con Open-Meteo. Se reintenta solo.';
+      detalle.textContent = caja.textContent;
+    }
     return;
   }
   clima = j.actual;
   const a = j.actual;
-  const lluvia = (p) => nodo('div', 'p', p == null ? '--' : `💧${num(p, 0)} %`);
-  caja.className = '';
+  const lluvia = (p) => nodo('div', 'p', p == null ? '--' : `Lluvia ${num(p, 0)} %`);
   caja.replaceChildren(
-    nodo('div', 'ahora',
-      nodo('div', 'ahora-temp', nodo('span', 'emoji', a.emoji),
-        nodo('div', '', nodo('div', 'cifra', num(a.temp, 1), nodo('small', '', '°C')),
-          a.texto)),
-      nodo('div', 'datos',
-        nodo('span', '', 'Humedad ', nodo('b', '', con(a.humedad, 0, '%'))),
-        nodo('span', '', 'Viento ', nodo('b', '', con(a.viento_kmh, 0, 'km/h'))),
-        nodo('span', '', 'Amanece ', nodo('b', '', j.amanece || '--')),
-        nodo('span', '', 'Anochece ', nodo('b', '', j.anochece || '--')))),
+    nodo('h2', '', 'Manizales ahora, según Open-Meteo'),
+    nodo('div', 'portada-cielo-ahora', nodo('span', '', a.emoji),
+      nodo('span', '', `${num(a.temp, 1)} °C, ${a.texto.toLowerCase()}`)),
+    nodo('div', 'portada-datos',
+      nodo('span', '', `Humedad ${con(a.humedad, 0, '%')}`),
+      nodo('span', '', `Viento ${con(a.viento_kmh, 0, 'km/h')}`),
+      nodo('span', '', `Anochece ${j.anochece || '--'}`)));
+  detalle.className = '';
+  detalle.replaceChildren(
     tira(j.horas, (h) => [nodo('div', 'h', h.hora), nodo('div', 'e', h.emoji),
       nodo('b', '', num(h.temp, 0) + '°'), lluvia(h.prob)]),
     tira(j.dias, (d) => [nodo('div', 'h', d.dia), nodo('div', 'e', d.emoji),
@@ -541,6 +547,11 @@ function pintarUltima(j) {
   enVivo = !!j.en_vivo;
   pintarEstado(j);
   pintarSensores(j);
+  if (j.disponible) {
+    $('portada-temp').textContent = num(j.temperatura, 1);
+    $('portada-hora').textContent = 'Medido el ' +
+      fecha(j.timestamp, { dateStyle: 'long' }) + ' a las ' + hora(j.timestamp);
+  }
   pintarCielo(j);
   return nueva;
 }
@@ -549,8 +560,8 @@ async function refrescar() {
   if (document.hidden) return;
   let j;
   try { j = await pedir(api('ultima')); } catch (e) {
-    $('estado').className = 'estado mal';
-    $('estado').textContent = '○ Sin conexión con el servidor';
+    $('estado-punto').className = 'punto muerto';
+    $('estado').textContent = 'Sin conexión con el servidor';
     return;
   }
   if (pintarUltima(j)) {
@@ -575,6 +586,7 @@ cargarPronostico();
 cargarPrediccion();
 setInterval(() => { if (!document.hidden) cargarPronostico(); }, 600000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refrescar(); });
+document.addEventListener('cambio-tema', dibujarTodo);
 let espera;
 window.addEventListener('resize', () => {
   clearTimeout(espera); espera = setTimeout(dibujarTodo, 120);

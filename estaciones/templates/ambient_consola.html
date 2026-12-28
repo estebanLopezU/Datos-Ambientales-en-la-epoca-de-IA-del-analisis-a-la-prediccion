@@ -1,24 +1,33 @@
 {% load static %}<!DOCTYPE html>
 <html lang="es">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+{% include "_cabeza.html" %}
 <title>{{ consola.nombre }} · Estaciones UNAL Manizales</title>
-<link rel="icon" href="data:,">
-<link rel="stylesheet" href="{% static 'css/ambient_cielo.css' %}?v={{ version }}">
-<link rel="stylesheet" href="{% static 'css/luna.css' %}?v={{ version }}">
+<link rel="stylesheet" href="{% static 'css/luna.css' %}?v={{ version_estaticos }}">
 </head>
 <body data-escena="standby" data-momento="dia" data-consola="{{ consola.device_id }}">
-<canvas id="cielo" aria-hidden="true"></canvas>
-<div class="con">
+<div class="app">
+  {% include "_menu.html" with seccion="consolas" %}
+  <main class="principal">
+  <div class="contenedor">
 
-  <header class="cabecera">
-    <nav><a href="/ambient/">&larr; Consolas</a><a href="/">Dashboard UNAL</a></nav>
-    <div class="titulo">
-      <h1>{{ consola.nombre }}</h1>
-      <span id="estado" class="estado" role="status"></span>
+  <header class="franja">
+    <h1><a href="/ambient/">Consolas</a> / {{ consola.nombre }}</h1>
+    <div class="franja-fin">
+      <span class="estado" role="status"><span id="estado-punto" class="punto"></span><span id="estado"></span></span>
+      {% include "_boton_tema.html" %}
     </div>
   </header>
+
+  <section class="portada portada-cielo">
+    <canvas id="cielo" aria-hidden="true"></canvas>
+    <div>
+      <h2 class="portada-lugar">{{ consola.nombre }}</h2>
+      <div class="portada-cifra"><span id="portada-temp">--</span><small>°C</small></div>
+      <p class="portada-nota" id="portada-hora"></p>
+    </div>
+    <div class="portada-ahora" id="ahora">Consultando el pronóstico…</div>
+  </section>
 
   <section id="aviso" class="aviso" hidden>
     <div>
@@ -37,15 +46,7 @@
     </details>
   </section>
 
-  <section class="panel" aria-labelledby="t-ahora">
-    <div class="panel-cab">
-      <h2 id="t-ahora">Ahora en Manizales</h2>
-      <span class="origen">Pronóstico de Open-Meteo, no lo mide {{ consola.nombre }}</span>
-    </div>
-    <div id="ahora" class="cargando">Consultando el pronóstico…</div>
-  </section>
-
-  <section class="panel" aria-labelledby="t-sensores">
+  <section aria-labelledby="t-sensores" class="zona">
     <div class="panel-cab">
       <h2 id="t-sensores">Sensores de {{ consola.nombre }}</h2>
       <span id="sensores-hora" class="origen"></span>
@@ -59,13 +60,21 @@
       <h2 id="t-graficas">Lo que registró {{ consola.nombre }}</h2>
       <a id="csv" class="boton" href="#">Descargar CSV</a>
     </div>
-    <div id="tramos" class="tramos" role="group" aria-label="Periodo"></div>
+    <div id="tramos" class="selector" role="group" aria-label="Periodo"></div>
     <p id="lectura" class="lectura" aria-live="polite"></p>
     <div id="graficas" class="graficas"></div>
     <p id="nota-huecos" class="nota" hidden></p>
     <details id="tabla-caja"><summary>Ver los números en una tabla</summary>
       <div class="tabla-marco"><table id="tabla"></table></div>
     </details>
+  </section>
+
+  <section class="panel" aria-labelledby="t-pronostico">
+    <div class="panel-cab">
+      <h2 id="t-pronostico">Pronóstico para Manizales</h2>
+      <span class="origen">De Open-Meteo, no lo mide {{ consola.nombre }}</span>
+    </div>
+    <div id="pronostico" class="nota">Consultando el pronóstico…</div>
   </section>
 
   <section class="panel" aria-labelledby="t-prediccion">
@@ -92,9 +101,12 @@
       {% endif %}
     </dl>
   </details>
+  </div>
+  </main>
 </div>
 {{ inicial|json_script:"inicial" }}
-<script src="{% static 'js/ambient_cielo.js' %}?v={{ version }}"></script>
-<script src="{% static 'js/luna.js' %}?v={{ version }}"></script>
+<script src="{% static 'js/tema.js' %}?v={{ version_estaticos }}"></script>
+<script src="{% static 'js/ambient_cielo.js' %}?v={{ version_estaticos }}"></script>
+<script src="{% static 'js/luna.js' %}?v={{ version_estaticos }}"></script>
 </body>
 </html>

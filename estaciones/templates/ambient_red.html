@@ -1,17 +1,18 @@
 {% load static %}<!DOCTYPE html>
 <html lang="es">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+{% include "_cabeza.html" %}
 <title>Consolas · Estaciones UNAL Manizales</title>
-<link rel="icon" href="data:,">
-<link rel="stylesheet" href="{% static 'css/luna.css' %}?v={{ version }}">
+<link rel="stylesheet" href="{% static 'css/luna.css' %}?v={{ version_estaticos }}">
 </head>
 <body>
-<div class="con">
-  <header class="cabecera">
-    <nav><a href="/">&larr; Dashboard UNAL</a></nav>
-    <div class="titulo"><h1>Consolas meteorológicas</h1></div>
+<div class="app">
+  {% include "_menu.html" with seccion="consolas" %}
+  <main class="principal">
+  <div class="contenedor">
+  <header class="franja">
+    <h1>Consolas meteorológicas</h1>
+    <div class="franja-fin">{% include "_boton_tema.html" %}</div>
   </header>
   {% if no_encontrada %}<section class="aviso"><p>No hay ninguna consola llamada «{{ no_encontrada }}».</p></section>{% endif %}
   <div id="consolas" class="consolas"></div>
@@ -26,8 +27,11 @@
         </ol>
     <p class="nota">Cada consola nueva aparece aquí sola y guarda sus datos aparte. Se da por desconectada tras {{ umbral_min }} minutos sin reportar.</p>
   </section>
+  </div>
+  </main>
 </div>
 {{ inicial|json_script:"inicial" }}
-<script src="{% static 'js/luna_red.js' %}?v={{ version }}"></script>
+<script src="{% static 'js/tema.js' %}?v={{ version_estaticos }}"></script>
+<script src="{% static 'js/luna_red.js' %}?v={{ version_estaticos }}"></script>
 </body>
 </html>

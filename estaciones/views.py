@@ -10,11 +10,9 @@ La serie se agrega antes de enviarse: una ventana de 24 h a 5 min son 288 puntos
 por estacion (y 5.400 si el demo va a 16 s). En crudo eso hace que el navegador
 se ponga lento, asi que se agrupa por minutos configurables.
 """
-import hashlib
 import logging
 import math
 from datetime import date, timedelta
-from pathlib import Path
 
 from django.db import OperationalError
 from django.db.models import (Avg, CharField, Count, Max, Min, Sum)
@@ -27,6 +25,7 @@ from django.views.decorators.http import require_GET
 from .models import Estacion, Lectura
 from . import pronostico, resumen
 from .calidad import filtro_sospechoso, motivos_sospecha
+from .estaticos import version_estaticos
 from django.core.cache import cache
 
 log = logging.getLogger(__name__)
@@ -293,13 +292,28 @@ def _derivados_completos(est, ultima):
     return d
 
 
-def _version_estaticos():
-    """Huella del CSS y JS: al cambiar, el navegador no usa su copia vieja."""
-    carpeta = Path(__file__).resolve().parent / "static"
-    huella = hashlib.sha256()
-    for nombre in ("css/dashboard.css", "js/dashboard.js"):
-        huella.update((carpeta / nombre).read_bytes())
-    return huella.hexdigest()[:10]
+def _resumen_24h(est, ultima):
+    """
+    (modo, resumen de 24 h). Si la estacion no esta en vivo, las 24 h se
+    cuentan hacia atras desde su ultima lectura.
+    """
+    ahora = timezone.localtime()
+    if ultima.timestamp >= ahora - timedelta(hours=VENTANA_HORAS + 1):
+        modo, fin = "ventana", ahora
+    else:
+        modo, fin = "reciente", ultima.timestamp
+    resumen = Lectura.objects.filter(
+        estacion=est,
+        timestamp__gte=fin - timedelta(hours=VENTANA_HORAS)).aggregate(
+        n=Count("id"),
+        t_min=Min("temperatura"), t_max=Max("temperatura"),
+        t_avg=Avg("temperatura"),
+        h_avg=Avg("humedad_relativa"),
+        p_avg=Avg("presion_barometrica"),
+        v_avg=Avg("velocidad_viento"), v_max=Max("velocidad_viento"),
+        r_avg=Avg("radiacion_solar"), r_max=Max("radiacion_solar"),
+    )
+    return modo, resumen
 
 
 def dashboard(request):
@@ -323,27 +337,7 @@ def dashboard(request):
                              "resumen_24h": {}, "derivados": {},
                              "modo": "vacia"})
             continue
-        ahora = timezone.localtime()
-        limite_vivo = ahora - timedelta(hours=VENTANA_HORAS + 1)
-        if timezone.localtime(ultima.timestamp) >= limite_vivo:
-            desde = ahora - timedelta(hours=VENTANA_HORAS)
-            modo = "ventana"
-        else:
-            desde = (timezone.localtime(ultima.timestamp)
-                     - timedelta(hours=VENTANA_HORAS))
-            modo = "reciente"
-        resumen = Lectura.objects.filter(
-            estacion=est, timestamp__gte=desde).aggregate(
-            n=Count("id"),
-            t_min=Min("temperatura"), t_max=Max("temperatura"),
-            t_avg=Avg("temperatura"),
-            h_avg=Avg("humedad_relativa"),
-            p_avg=Avg("presion_barometrica"),
-            v_avg=Avg("velocidad_viento"),
-            v_max=Max("velocidad_viento"),
-            r_avg=Avg("radiacion_solar"),
-            r_max=Max("radiacion_solar"),
-        )
+        modo, resumen = _resumen_24h(est, ultima)
         tarjetas.append({
             "estacion": est,
             "ultima": ultima,
@@ -356,7 +350,7 @@ def dashboard(request):
         "tarjetas": tarjetas,
         "ventana_horas": VENTANA_HORAS,
         "generado": timezone.localtime(),
-        "version_estaticos": _version_estaticos(),
+        "version_estaticos": version_estaticos(),
     }
     return render(request, "dashboard.html", contexto)
 
@@ -381,6 +375,7 @@ def api_ultima(request):
             "en_vivo": (timezone.now() - ultima.timestamp
                         <= timedelta(minutes=UMBRAL_VIVO_MIN)),
             "derivados": _derivados_completos(est, ultima),
+            "resumen_24h": _resumen_24h(est, ultima)[1],
             **{v: getattr(ultima, v) for v in SERIES},
             "direccion_viento": ultima.direccion_viento,
         }
