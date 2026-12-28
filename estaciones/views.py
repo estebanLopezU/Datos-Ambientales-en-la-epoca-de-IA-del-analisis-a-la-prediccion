@@ -10,8 +10,10 @@ La serie se agrega antes de enviarse: una ventana de 24 h a 5 min son 288 puntos
 por estacion (y 5.400 si el demo va a 16 s). En crudo eso hace que el navegador
 se ponga lento, asi que se agrupa por minutos configurables.
 """
+import hashlib
 import math
 from datetime import timedelta
+from pathlib import Path
 
 from django.db.models import (Avg, CharField, Count, Max, Min, Sum)
 from django.db.models.expressions import RawSQL
@@ -22,9 +24,13 @@ from django.views.decorators.http import require_GET
 
 from .models import Estacion, Lectura
 from . import pronostico
+from .calidad import filtro_sospechoso, motivos_sospecha
 from django.core.cache import cache
 
 VENTANA_HORAS = 24
+
+# Las estaciones emiten cada 5 min: pasado este margen ya no estan "en vivo".
+UMBRAL_VIVO_MIN = 30
 
 # Estaciones del dashboard principal. La 99 (Ambient experimentoUN) es un
 # modulo aparte: no aparece en tarjetas, ultima, serie ni historial.
@@ -39,6 +45,9 @@ SERIES = {
     "velocidad_viento": "Viento (m/s)",
     "radiacion_solar": "Radiacion solar (W/m2)",
 }
+
+# Variables que se acumulan al agrupar (promediar la lluvia la reduce).
+SERIES_ACUMULADAS = ("precipitacion",)
 
 
 def _rango_24h():
@@ -251,7 +260,7 @@ def _derivados_tendencia_ayer(est, ultima):
     if p_ahora is not None and p_antes is not None:
         tend = (p_ahora - p_antes) / 3.0
         d["presion_tendencia"] = round(tend, 2)
-        d["presion_tendencia_txt"] = ("+" if tend > 0 else "") + f"{tend:.2f}"
+        d["presion_tendencia_txt"] = f"{tend:+.2f}".replace(".", ",")
         d["presion_tendencia_estado"] = (
             "En aumento" if tend > 0.05
             else "En descenso" if tend < -0.05 else "Estable")
@@ -278,7 +287,8 @@ def _derivados_tendencia_ayer(est, ultima):
         if hr is not None and ayer_h is not None:
             delta_h = round(hr - ayer_h)
     d["delta_t"] = delta_t
-    d["delta_t_txt"] = (("+" if delta_t > 0 else "") + f"{delta_t:.1f}"
+    d["delta_t_txt"] = (("+" if delta_t > 0 else "")
+                         + f"{delta_t:.1f}".replace(".", ",")
                         if delta_t is not None else None)
     d["delta_h"] = delta_h
     d["delta_h_txt"] = (("+" if delta_h > 0 else "") + str(int(delta_h))
@@ -291,6 +301,15 @@ def _derivados_completos(est, ultima):
     d = _derivados(est, ultima)
     d.update(_derivados_tendencia_ayer(est, ultima))
     return d
+
+
+def _version_estaticos():
+    """Huella del CSS y JS: al cambiar, el navegador no usa su copia vieja."""
+    carpeta = Path(__file__).resolve().parent / "static"
+    huella = hashlib.sha256()
+    for nombre in ("css/dashboard.css", "js/dashboard.js"):
+        huella.update((carpeta / nombre).read_bytes())
+    return huella.hexdigest()[:10]
 
 
 def dashboard(request):
@@ -347,6 +366,7 @@ def dashboard(request):
         "tarjetas": tarjetas,
         "ventana_horas": VENTANA_HORAS,
         "generado": timezone.localtime(),
+        "version_estaticos": _version_estaticos(),
     }
     return render(request, "dashboard.html", contexto)
 
@@ -368,8 +388,11 @@ def api_ultima(request):
             "disponible": True,
             "nombre": est.nombre,
             "timestamp": timezone.localtime(ultima.timestamp).isoformat(),
+            "en_vivo": (timezone.now() - ultima.timestamp
+                        <= timedelta(minutes=UMBRAL_VIVO_MIN)),
             "derivados": _derivados_completos(est, ultima),
             **{v: getattr(ultima, v) for v in SERIES},
+            "direccion_viento": ultima.direccion_viento,
         }
     return JsonResponse({"ok": True, "estaciones": datos})
 
@@ -474,7 +497,7 @@ def api_serie(request):
     n = filas.count()
     paso_min = _minutos_agrupacion()
 
-    # Se acumulan suma y conteo por cubo para promediar al final.
+    # Suma y conteo por cubo: la lluvia se suma, lo demas se promedia.
     cubos = {}
     for fila in filas.iterator(chunk_size=2000):
         ts_local = timezone.localtime(fila["timestamp"])
@@ -495,10 +518,12 @@ def api_serie(request):
         sumas = cubos[cubo]["sumas"]
         conteos = cubos[cubo]["n"]
         for var in SERIES:
-            if var in sumas:
-                fila_out[var] = round(sumas[var] / conteos[var], 2)
-            else:
+            if var not in sumas:
                 fila_out[var] = None
+            elif var in SERIES_ACUMULADAS:
+                fila_out[var] = round(sumas[var], 2)
+            else:
+                fila_out[var] = round(sumas[var] / conteos[var], 2)
         serie.append(fila_out)
 
     return JsonResponse({
@@ -532,12 +557,22 @@ STATS_HISTORIAL = dict(
     t_min=Min("temperatura"), t_max=Max("temperatura"),
     t_avg=Avg("temperatura"),
     h_avg=Avg("humedad_relativa"),
-    lluvia=Sum("precipitacion"),
+    # Los tramos sospechosos (ver calidad.py) no entran en los totales.
+    lluvia=Sum("precipitacion", filter=~filtro_sospechoso("precipitacion")),
     p_avg=Avg("presion_barometrica"),
     v_avg=Avg("velocidad_viento"), v_max=Max("velocidad_viento"),
     r_avg=Avg("radiacion_solar"), r_max=Max("radiacion_solar"),
     primera=Min("timestamp"), ultima=Max("timestamp"),
 )
+
+# Lecturas con dato por variable: permite avisar lo que no fue suministrado.
+CONTEOS_HISTORIAL = {
+    f"con_{v}": Count(v)
+    for v in ("temperatura", "humedad_relativa", "precipitacion",
+              "presion_barometrica", "velocidad_viento", "radiacion_solar")
+}
+# Desde este % de lecturas sin dato el periodo se avisa como incompleto.
+UMBRAL_FALTANTE_PCT = 10
 
 
 def _entero_opcional(texto, minimo, maximo):
@@ -553,7 +588,7 @@ def _entero_opcional(texto, minimo, maximo):
     return valor
 
 
-def _fila_historial(g, nivel):
+def _fila_historial(g, nivel, estacion):
     """
     Convierte un grupo agregado en fila JSON segun el nivel.
 
@@ -593,6 +628,14 @@ def _fila_historial(g, nivel):
         if valor is not None and campo != "n":
             valor = round(valor, 2)
         fila[campo] = valor
+    # % de lecturas sin dato por variable (solo si es relevante).
+    fila["faltan"] = {}
+    for conteo in CONTEOS_HISTORIAL:
+        pct = 100.0 * (1 - g[conteo] / g["n"])
+        if pct >= UMBRAL_FALTANTE_PCT:
+            fila["faltan"][conteo[len("con_"):]] = round(pct)
+    fila["lluvia_sospechosa"] = bool(
+        motivos_sospecha(estacion, "precipitacion", cubo))
     return fila
 
 
@@ -645,7 +688,7 @@ def _agrupar_por_cubo(qs, nivel):
     return (qs
             .annotate(cubo=RawSQL(sql, [], output_field=CharField()))
             .values("cubo")
-            .annotate(**STATS_HISTORIAL)
+            .annotate(**STATS_HISTORIAL, **CONTEOS_HISTORIAL)
             .order_by("cubo"))
 
 
@@ -734,17 +777,25 @@ def api_historial(request):
         datos = {
             "nivel": "crudos",
             "clave": f"{anio:04d}-{mes:02d}-{dia:02d}",
+            "avisos": motivos_sospecha(
+                estacion.codigo, "precipitacion",
+                f"{anio:04d}-{mes:02d}-{dia:02d}"),
             "resumen": _resumen_historial(qs),
             "filas": filas,
         }
     else:
-        filas = [_fila_historial(g, nivel)
+        filas = [_fila_historial(g, nivel, estacion.codigo)
                  for g in _agrupar_por_cubo(qs, nivel)]
         datos = {
             "nivel": nivel,
             "anio": anio,
             "mes": mes,
             "dia": dia,
+            # Sin repetir y en orden: un motivo puede tocar varias filas.
+            "avisos": list(dict.fromkeys(
+                m for f in filas
+                for m in motivos_sospecha(
+                    estacion.codigo, "precipitacion", f["clave"]))),
             "resumen": _resumen_historial(qs),
             "filas": filas,
         }

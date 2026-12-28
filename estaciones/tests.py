@@ -300,3 +300,79 @@ class EndpointHistorialTests(TestCase):
         # La semilla tiene lecturas de 2025 y 2026: dos cubos de ano.
         self.assertEqual([f["cubo"] for f in filas],
                          ["2025", "2026"])
+
+
+class DashboardDatosTests(TestCase):
+    """Regresiones de los valores que muestra el dashboard."""
+
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+        self.est, _ = Estacion.objects.get_or_create(
+            pk=24, defaults={"nombre": "La Nubia", "campus": "La Nubia"})
+
+    def _lectura(self, texto, **campos):
+        import datetime as dt
+        zona = dt.timezone(dt.timedelta(hours=-5))
+        return Lectura.objects.create(
+            estacion=self.est,
+            timestamp=dt.datetime.fromisoformat(texto).replace(tzinfo=zona),
+            **campos)
+
+    def _historial(self, **params):
+        return self.client.get(
+            URL_HISTORIAL, {"estacion": 24, **params}).json()
+
+    def test_serie_suma_la_lluvia_y_promedia_lo_demas(self):
+        self._lectura("2026-09-01 10:00:00", precipitacion=1.0, temperatura=10)
+        self._lectura("2026-09-01 10:05:00", precipitacion=2.0, temperatura=20)
+        d = self.client.get("/api/v1/estaciones/serie/",
+                            {"estacion": 24, "modo": "reciente"}).json()
+        self.assertEqual(len(d["datos"]), 1)
+        self.assertEqual(d["datos"][0]["precipitacion"], 3.0)
+        self.assertEqual(d["datos"][0]["temperatura"], 15.0)
+
+    def test_ultima_incluye_direccion_y_marca_datos_viejos(self):
+        self._lectura("2020-01-01 10:00:00", direccion_viento=114)
+        e = self.client.get(
+            "/api/v1/estaciones/ultima/").json()["estaciones"]["24"]
+        self.assertEqual(e["direccion_viento"], 114)
+        self.assertFalse(e["en_vivo"])
+
+    def test_ultima_marca_en_vivo_si_es_reciente(self):
+        from django.utils import timezone
+        Lectura.objects.create(estacion=self.est, timestamp=timezone.now())
+        e = self.client.get(
+            "/api/v1/estaciones/ultima/").json()["estaciones"]["24"]
+        self.assertTrue(e["en_vivo"])
+
+    def test_lluvia_sospechosa_fuera_de_totales_sin_borrarla(self):
+        self._lectura("2005-09-30 23:55:00", precipitacion=1.0)
+        self._lectura("2005-10-01 00:00:00", precipitacion=50.0)
+        self._lectura("2005-12-31 23:55:00", precipitacion=50.0)
+        self._lectura("2006-01-01 00:00:00", precipitacion=2.0)
+        d = self._historial()
+        filas = {f["etiqueta"]: f for f in d["filas"]}
+        self.assertEqual(filas["2005"]["lluvia"], 1.0)
+        self.assertTrue(filas["2005"]["lluvia_sospechosa"])
+        self.assertEqual(filas["2006"]["lluvia"], 2.0)
+        self.assertFalse(filas["2006"]["lluvia_sospechosa"])
+        self.assertEqual(d["resumen"]["lluvia"], 3.0)
+        self.assertEqual(len(d["avisos"]), 1)
+        # El dato original se conserva y se puede consultar en crudo.
+        crudos = self._historial(anio=2005, mes=10, dia=1, crudos=1)
+        self.assertEqual(crudos["filas"][0]["precipitacion"], 50.0)
+        self.assertEqual(len(crudos["avisos"]), 1)
+
+    def test_datos_no_suministrados_se_informan(self):
+        self._lectura("2004-05-01 10:00:00", temperatura=18.0)
+        fila = self._historial()["filas"][0]
+        self.assertIsNone(fila["h_avg"])
+        self.assertEqual(fila["faltan"]["humedad_relativa"], 100)
+        self.assertNotIn("temperatura", fila["faltan"])
+
+    def test_plantilla_muestra_cero_y_no_guiones(self):
+        self._lectura("2026-09-01 10:00:00", precipitacion=0.0)
+        html = self.client.get("/").content.decode()
+        tarjeta = html.split('data-campo="precipitacion"')[1][:80]
+        self.assertIn("0,0", tarjeta)

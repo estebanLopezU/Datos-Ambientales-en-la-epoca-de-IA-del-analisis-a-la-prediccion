@@ -283,9 +283,11 @@ Pruebas del modulo: `python manage.py test estaciones.tests_ambient` (9 pruebas)
   `strftime` nativo (los `Trunc*` de Django en SQLite son una funcion
   Python por fila: 15 s por consulta; con `strftime` baja a ~3 s y las
   respuestas se cachean 10 min, segunda visita instantanea).
-- Ojo con los totales de lluvia de 2005 en La Nubia: el CSV original trae
-  valores altos dentro del rango valido (0-200 mm por lectura) que suman
-  ~104.000 mm en el anio. Es un problema del dato fuente, no de la carga.
+- La lluvia de La Nubia del 1-oct al 31-dic de 2005 trae valores no creibles
+  en el CSV original (~103.000 mm en tres meses). No se borra, pero queda
+  fuera de los totales y el panel lo avisa (ver `estaciones/calidad.py`).
+- Hay datos que la red no suministro (por ejemplo, la humedad de La Nubia en
+  2004 y 2005): se muestran como `--` con un aviso y nunca se rellenan.
 - Las coordenadas del mapa son **aproximadas**: verificar contra la ficha
   tecnica antes de publicarlas.
 - Las estaciones **no miden** visibilidad ni emiten pronostico: esas tarjetas

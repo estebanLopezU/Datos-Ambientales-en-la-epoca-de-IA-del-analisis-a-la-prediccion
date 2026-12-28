@@ -146,6 +146,7 @@ body {
   font-size: 0.72rem; font-weight: 700; border-radius: 999px;
   min-width: 22px; height: 22px; display: grid; place-items: center; padding: 0 6px;
 }
+.insignia[hidden] { display: none; }
 .barra-pie {
   margin-top: auto; font-size: 0.72rem; color: var(--texto-suave);
   line-height: 1.6; padding: 10px 8px 0;
@@ -227,6 +228,7 @@ body {
   animation: pulso 2.4s ease-in-out infinite;
 }
 .punto.muerto { background: var(--rojo); }
+.punto.viejo { background: var(--ambar); }
 
 @keyframes pulso {
   0%, 100% { box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.22), 0 0 8px rgba(52, 211, 153, 0.5); }
@@ -616,7 +618,7 @@ body {
 }
 
 /* Selector de capas base (Leaflet) adaptado al tema */
-.leaflet-control-layers {
+#mapa .leaflet-control-layers {
   background: var(--bg-tarjeta);
   border: 1px solid var(--borde);
   border-radius: 10px;
@@ -624,8 +626,8 @@ body {
   font-size: 0.8rem;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
 }
-.leaflet-control-layers label { color: var(--texto); }
-.leaflet-control-layers-separator { border-top-color: var(--borde); }
+#mapa .leaflet-control-layers label { color: var(--texto); }
+#mapa .leaflet-control-layers-separator { border-top-color: var(--borde); }
 
 .mapa-leyenda {
   margin-top: 10px;
@@ -786,6 +788,8 @@ body {
   color: var(--texto-suave);
 }
 
+.historial-avisos .aviso { margin: 10px 0 0; }
+
 /* Grafica del periodo historico */
 .historial-grafica { margin: 14px 0; }
 
@@ -796,6 +800,42 @@ body {
 }
 
 .hist-lienzo-wrap { height: 280px; margin-bottom: 10px; }
+
+.js-hist-lienzo { cursor: pointer; }
+.hist-guia {
+  position: absolute; width: 1px; pointer-events: none;
+  background: var(--texto-suave); opacity: 0.7;
+}
+.hist-globo {
+  position: absolute; pointer-events: none; z-index: 2; white-space: nowrap;
+  background: var(--bg-tarjeta-alta); border: 1px solid var(--borde-claro);
+  border-radius: 8px; padding: 6px 10px; box-shadow: var(--sombra);
+  font-size: 0.76rem; line-height: 1.5;
+}
+.hist-globo strong { display: block; color: var(--cian); }
+.hist-detalle {
+  border: 1px solid var(--borde-claro); border-radius: 10px;
+  padding: 12px 14px; margin-bottom: 14px;
+}
+.hist-detalle.vacio {
+  border-style: dashed; color: var(--texto-suave); font-size: 0.8rem;
+}
+.hist-detalle-titulo {
+  display: flex; justify-content: space-between; align-items: center;
+  color: var(--cian); font-weight: 600; margin-bottom: 10px;
+}
+.hist-detalle-cerrar {
+  background: none; border: 1px solid var(--borde); border-radius: 6px;
+  color: var(--texto-suave); cursor: pointer; font-size: 0.76rem; padding: 3px 10px;
+}
+.hist-detalle dl {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px 16px; margin: 0;
+}
+.hist-detalle dt { font-size: 0.74rem; color: var(--texto-suave); }
+.hist-detalle dd { margin: 0; font-family: var(--mono); font-weight: 600; }
+.historial-tabla tbody tr { cursor: pointer; }
+.historial-tabla tbody tr.elegida { background: rgba(34, 211, 238, 0.16); }
 
 .historial-leyenda {
   display: flex; flex-wrap: wrap; gap: 14px;
