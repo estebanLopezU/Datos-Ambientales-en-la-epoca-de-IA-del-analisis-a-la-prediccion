@@ -93,12 +93,22 @@ def main():
         "SELECT COUNT(*) FROM estaciones_lectura WHERE timestamp < ?",
         (corte,)).fetchone()[0]
     print(f"lecturas historicas a muestrear: {n_pre}")
+    # Las consolas Ambient (LUNA) tienen pocos dias de datos y pueden pasar
+    # meses apagadas: se conservan crudos los ultimos N dias que SI midieron.
+    crudo = "timestamp >= ?"
+    args_crudo = [corte]
+    for cod, desde in cur.execute(
+            "SELECT estacion_id, datetime(MAX(timestamp), ?)"
+            " FROM estaciones_lectura WHERE estacion_id >= 99"
+            " GROUP BY estacion_id", (f"-{DIAS} days",)).fetchall():
+        crudo += " OR (estacion_id = ? AND timestamp >= ?)"
+        args_crudo += [cod, desde]
     for tabla in tablas:
         if tabla == "estaciones_lectura":
             # a) crudo: los ultimos N dias, resolucion total
             n_crudo = dst.execute(
                 "INSERT INTO estaciones_lectura SELECT * FROM src.estaciones_lectura "
-                "WHERE timestamp >= ?", (corte,)).rowcount
+                f"WHERE {crudo}", args_crudo).rowcount
             print(f"  crudo insertado: {n_crudo}")
             # b) historico 2002->corte: UNA fila real por hora y estacion.
             #    Primero se calculan los id en UNA fotografia (la conexion
@@ -106,9 +116,9 @@ def main():
             #    vacia), y luego se insertan solo esos id.
             ids = [r[0] for r in c_src.execute(
                 "SELECT MIN(id) FROM estaciones_lectura"
-                " WHERE timestamp < ?"
+                f" WHERE NOT ({crudo})"
                 " GROUP BY estacion_id, substr(timestamp, 1, 13)",
-                (corte,))]
+                args_crudo)]
             print(f"  id historicos calculados: {len(ids)} "
                   f"(muestra: {ids[:3]})")
             n_hist = 0

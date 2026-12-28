@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 """Pruebas del modulo Ambient (estacion 99, aislada de 24/29)."""
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone as dt_utc
 from unittest.mock import patch
 
+from django.core.cache import cache
 from django.test import TestCase
 from django.utils import timezone
 
@@ -12,6 +13,8 @@ from estaciones.api.ambient import (
     traducir_ambient,
 )
 from estaciones.api import ambient_vistas
+from estaciones.ml.luna import predecir
+from estaciones.pronostico import armar_tarjetas
 
 
 class TraducirAmbientTest(TestCase):
@@ -282,7 +285,8 @@ class SondeoRedTest(TestCase):
             ultimo_reporte=timezone.now() - timedelta(days=3))
         with patch.object(ambient_vistas, "_alcanzable", return_value=True):
             r = self.client.get("/ambient/", {"consola": "LUNA"})
-        self.assertContains(r, "EN LINEA · sin datos")
+        self.assertEqual(r.context["inicial"]["motivo"], "red")
+        self.assertFalse(r.context["inicial"]["en_vivo"])
 
     def test_api_ultima_incluye_veredicto(self):
         est = estacion_ambient()
@@ -298,3 +302,180 @@ class SondeoRedTest(TestCase):
         self.assertTrue(j["en_linea"])
         self.assertEqual(j["motivo"], "red")
         self.assertEqual(j["estado_txt"], "EN LINEA · sin datos")
+
+
+URL = "/weatherstation/updateweatherstation.php"
+REPORTE_WU = {          # nombres del protocolo Wunderground
+    "ID": "LUNA", "PASSWORD": "secreta", "dateutc": "now", "tempf": "70",
+    "humidity": "70", "indoortempf": "71.6", "indoorhumidity": "55",
+    "absbaromin": "23.3", "baromin": "30.1", "rainin": "0.1",
+    "solarradiation": "300", "lowbatt": "0", "UV": "-9999",
+}
+
+
+class ProtocoloWundergroundTest(TestCase):
+    def test_nombres_wunderground(self):
+        campos, avisos = traducir_ambient(REPORTE_WU)
+        self.assertEqual(campos["temperatura_interior"], 22.0)
+        self.assertEqual(campos["humedad_interior"], 55.0)
+        self.assertAlmostEqual(campos["presion_absoluta"], 789.0, delta=0.5)
+        self.assertAlmostEqual(campos["presion_barometrica"], 1019.3, delta=0.5)
+        self.assertEqual(campos["lluvia_hora"], 2.5)
+        self.assertEqual(avisos, [])            # "now" es valido
+
+    def test_presion_sin_calibrar_no_se_pierde(self):
+        campos, avisos = traducir_ambient({"baromin": "23.3"})
+        self.assertNotIn("presion_barometrica", campos)
+        self.assertAlmostEqual(campos["presion_absoluta"], 789.0, delta=0.5)
+        self.assertTrue(avisos)
+
+    def test_reloj_errado_usa_la_hora_de_llegada(self):
+        for malo in ("2099-01-01 00:00:00", "2000-01-01 00:00:00"):
+            campos, avisos = traducir_ambient({"tempf": "70", "dateutc": malo})
+            self.assertLess(
+                abs((campos["timestamp"] - timezone.now()).total_seconds()), 5)
+            self.assertTrue(avisos)
+
+    def test_diagnostico_sin_claves(self):
+        self.client.get(URL, REPORTE_WU)
+        d = ConsolaAmbient.objects.get(pk="LUNA").diagnostico
+        self.assertNotIn("secreta", str(d))
+        self.assertEqual(d["sin_sensor"], ["uv"])
+        self.assertEqual(d["sin_usar"], ["lowbatt"])
+
+
+class VariasConsolasTest(TestCase):
+    def test_cada_consola_guarda_aparte(self):
+        self.client.get(URL, {**REPORTE_WU, "ID": "LUNA"})
+        r = self.client.get(URL, {**REPORTE_WU, "ID": "SOL", "tempf": "50"})
+        self.assertEqual(r.status_code, 200)
+        luna, sol = (ConsolaAmbient.objects.get(pk=i) for i in ("LUNA", "SOL"))
+        self.assertEqual((luna.estacion_id, sol.estacion_id), (99, 100))
+        j = self.client.get("/api/v1/ambient/ultima/?consola=SOL").json()
+        self.assertEqual(j["temperatura"], 10.0)
+        j = self.client.get("/api/v1/ambient/ultima/").json()
+        self.assertEqual(j["consola"], "LUNA")
+
+    def test_tope_de_consolas(self):
+        with patch("estaciones.api.ambient.MAX_CONSOLAS", 1):
+            self.assertEqual(self.client.get(URL, REPORTE_WU).status_code, 200)
+            r = self.client.get(URL, {**REPORTE_WU, "ID": "OTRA"})
+            self.assertEqual(r.status_code, 403)
+            self.assertEqual(self.client.get(URL, REPORTE_WU).status_code, 200)
+
+    def test_ip_no_se_falsifica(self):
+        self.client.get(URL, REPORTE_WU, HTTP_X_FORWARDED_FOR="8.8.8.8")
+        self.assertEqual(
+            ConsolaAmbient.objects.get(pk="LUNA").ip_origen, "127.0.0.1")
+
+    def test_no_sondea_fuera_de_la_red_local(self):
+        with patch.object(ambient_vistas, "_tcp_responde") as tcp:
+            self.assertIsNone(ambient_vistas._alcanzable("8.8.8.8"))
+        tcp.assert_not_called()
+
+    def test_ping_de_windows_inaccesible_no_es_exito(self):
+        class R:
+            returncode = 0
+            stdout = b"Respuesta desde 192.168.1.5: Host de destino inaccesible."
+        with patch.object(ambient_vistas.os, "name", "nt"), \
+                patch.object(ambient_vistas.subprocess, "run", return_value=R):
+            self.assertFalse(ambient_vistas._ping("192.168.1.9"))
+
+
+class PanelLunaTest(TestCase):
+    def setUp(self):
+        self.est = estacion_ambient()
+        # 2026-10-16 10:00 en Manizales, lejos de ahora.
+        self.fin = datetime(2026, 10, 16, 15, 0, tzinfo=dt_utc.utc)
+        ConsolaAmbient.objects.create(
+            device_id="LUNA", nombre="LUNA", estacion=self.est,
+            ip_origen="192.168.137.245", ultimo_reporte=self.fin)
+
+    def _lectura(self, hace_min, **campos):
+        Lectura.objects.create(
+            estacion=self.est, timestamp=self.fin - timedelta(minutes=hace_min),
+            **{"temperatura": 20.0, "humedad_relativa": 70.0,
+               "radiacion_solar": 300.0, **campos})
+
+    def test_la_pagina_no_espera_al_sondeo(self):
+        self._lectura(0)
+        with patch.object(ambient_vistas, "_tcp_responde") as tcp, \
+                patch.object(ambient_vistas, "_ping") as ping:
+            ambient_vistas._ALCANZABLE_CACHE.clear()
+            self.client.get("/ambient/", {"consola": "LUNA"})
+        tcp.assert_not_called()
+        ping.assert_not_called()
+
+    def test_serie_por_dia_agrupa_y_no_rellena(self):
+        self._lectura(0, temperatura=21.0, racha_viento=2.0)
+        self._lectura(1440, temperatura=15.0)
+        self._lectura(121, temperatura=18.0, racha_viento=1.0)
+        self._lectura(122, temperatura=20.0, racha_viento=5.0)
+        j = self.client.get("/api/v1/ambient/serie/?dia=2026-10-16").json()
+        self.assertEqual([p["temperatura"] for p in j["puntos"]], [19.0, 21.0])
+        self.assertEqual(j["puntos"][0]["racha_viento"], 5.0)
+        self.assertEqual([d["dia"] for d in j["dias"]],
+                         ["2026-10-15", "2026-10-16"])
+        r = self.client.get("/api/v1/ambient/serie/?dia=ayer")
+        self.assertEqual(r.status_code, 400)
+
+    def test_direccion_media_cruza_el_norte(self):
+        self._lectura(1, direccion_viento=350.0, velocidad_viento=1.0)
+        self._lectura(2, direccion_viento=10.0, velocidad_viento=1.0)
+        j = self.client.get("/api/v1/ambient/serie/?dia=2026-10-16").json()
+        self.assertEqual(j["puntos"][0]["direccion_viento"] % 360, 0)
+
+    def test_csv_con_las_lecturas_originales(self):
+        self._lectura(0, temperatura=21.5)
+        self._lectura(1)
+        r = self.client.get("/api/v1/ambient/csv/?dia=2026-10-16")
+        filas = b"".join(r.streaming_content).decode("utf-8-sig").splitlines()
+        self.assertEqual(len(filas), 3)
+        self.assertTrue(filas[2].startswith("2026-10-16 10:00:00;21,5;"))
+
+    def test_desconectada_no_predice(self):
+        for i in range(10):
+            self._lectura(i)
+        j = self.client.get("/api/v1/ambient/prediccion/").json()
+        self.assertFalse(j["disponible"])
+        self.assertEqual(j["motivo"], "datos-viejos")
+        self.assertEqual(j["predicciones"], [])
+
+    def test_prediccion_con_datos_recientes(self):
+        for i in range(0, 60, 5):
+            self._lectura(i)
+        j = predecir(99, ahora=self.fin + timedelta(minutes=5))
+        self.assertTrue(j["disponible"])
+        self.assertEqual(len(j["predicciones"]), 6)
+        # A media manana la temperatura sube.
+        self.assertGreater(j["predicciones"][1]["temperatura"]["valor"], 20.0)
+        probs = [p["prob_lluvia_pct"] for p in j["predicciones"]]
+        self.assertEqual(probs, sorted(probs))
+        for p in j["predicciones"]:
+            t = p["temperatura"]
+            self.assertTrue(t["min"] <= t["valor"] <= t["max"])
+
+    def test_prediccion_necesita_los_tres_sensores(self):
+        for i in range(10):
+            self._lectura(i, radiacion_solar=None)
+        j = predecir(99, ahora=self.fin)
+        self.assertEqual(j["motivo"], "pocas-lecturas")
+
+
+class PronosticoTarjetasTest(TestCase):
+    def test_empieza_en_la_hora_actual(self):
+        horas = [f"2026-12-28T{h:02d}:00" for h in range(24)]
+        j = armar_tarjetas({
+            "current": {"time": "2026-12-28T17:45", "weather_code": 3,
+                        "temperature_2m": 18.0, "is_day": 1},
+            "hourly": {"time": horas, "temperature_2m": list(range(24))},
+            "daily": {"time": ["2026-12-28", "2026-12-29"]}})
+        self.assertEqual(j["horas"][0]["hora"], "17:00")
+        self.assertEqual([d["dia"] for d in j["dias"]], ["hoy", "mar"])
+
+    def test_sin_internet_no_rompe(self):
+        with patch("estaciones.pronostico.consultar_tarjetas",
+                   side_effect=OSError):
+            cache.clear()
+            j = self.client.get("/api/v1/ambient/pronostico/").json()
+        self.assertFalse(j["ok"])

@@ -65,6 +65,10 @@ class ConsolaAmbient(models.Model):
         null=True, blank=True, db_index=True,
         help_text="Hora de llegada del ultimo reporte recibido",
     )
+    diagnostico = models.JSONField(
+        null=True, blank=True,
+        help_text="Que mando en el ultimo reporte y que se guardo (sin claves)",
+    )
     activa = models.BooleanField(default=True)
 
     class Meta:

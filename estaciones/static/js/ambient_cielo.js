@@ -91,7 +91,7 @@ function init(){
   if(!reduce){if(raf)cancelAnimationFrame(raf);raf=requestAnimationFrame(loop);}else dibujar(0);
   document.addEventListener('visibilitychange',function(){if(reduce)return;if(document.hidden){cancelAnimationFrame(raf);raf=null;}else if(!raf)raf=requestAnimationFrame(loop);});
 }
-window.AmbientCielo={init:init,actualizar:function(d){if(demoForzado())return estado;var s2=null;try{s2=estadoClima(d);}catch(e){s2={escena:'standby',momento:estado.momento,intensidad:0};}aplicar(s2);return s2;},estado:function(){return estado;}};
+window.AmbientCielo={init:init,actualizar:function(d){if(demoForzado())return estado;var s2=null;try{s2=estadoClima(d);}catch(e){s2={escena:'standby',momento:estado.momento,intensidad:0};}aplicar(s2);return s2;},poner:function(escena,momento){if(!demoForzado())aplicar({escena:escena,momento:momento,intensidad:.6});},estado:function(){return estado;}};
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
 })();
 

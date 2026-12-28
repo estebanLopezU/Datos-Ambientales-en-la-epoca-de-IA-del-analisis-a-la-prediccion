@@ -39,6 +39,8 @@ urlpatterns = [
          ambient_vistas.ambient_ultima, name='ambient_ultima'),
     path('api/v1/ambient/serie/',
          ambient_vistas.ambient_serie, name='ambient_serie'),
+    path('api/v1/ambient/csv/',
+         ambient_vistas.ambient_csv, name='ambient_csv'),
     path('api/v1/ambient/pronostico/',
          ambient_vistas.ambient_pronostico, name='ambient_pronostico'),
     path('api/v1/ambient/prediccion/',

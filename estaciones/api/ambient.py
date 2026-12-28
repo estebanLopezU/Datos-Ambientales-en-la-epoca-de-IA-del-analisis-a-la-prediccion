@@ -5,26 +5,53 @@ Receptor para consolas Ambient Weather / Ecowitt (protocolo Wunderground).
 La consola NO habla JSON: hace GET a
   /weatherstation/updateweatherstation.php?tempf=..&humidity=..&...
 
-Este modulo traduce esas unidades imperiales a las metricas del proyecto
-y guarda como Lectura de la estacion AMBIENT_CODIGO (99), totalmente
-aparte de La Nubia (24) y Palogrande (29).
+Este modulo traduce esas unidades imperiales a las metricas del proyecto.
+Cada consola guarda en su propia estacion (LUNA en la 99, las siguientes de
+la 100 en adelante), totalmente aparte de La Nubia (24) y Palogrande (29).
+
+Hay dos juegos de nombres para lo mismo y se aceptan ambos: el de Ambient
+(tempinf, baromabsin, hourlyrainin...) y el de Wunderground (indoortempf,
+absbaromin, rainin..., con dateutc=now).
 
 Responde "success" porque la consola lo exige; sin eso reintenta.
 """
-from datetime import datetime, timezone as dt_utc
+from datetime import datetime, timedelta, timezone as dt_utc
 
-from django.http import HttpResponse, JsonResponse
+from django.db import transaction
+from django.db.models import Max
 from django.utils import timezone
-from django.views.decorators.csrf import csrf_exempt
-from django.views.decorators.http import require_GET
 
-from estaciones.models import Estacion, Lectura
+from estaciones.models import ConsolaAmbient, Estacion
 from estaciones.api.endpoints import RANGOS
 
 # Estacion logica del experimento: no toca 24 ni 29.
 AMBIENT_CODIGO = 99
 AMBIENT_NOMBRE = "Ambient experimentoUN"
 AMBIENT_CAMPUS = "experimentoUN (red local)"
+
+# Tope de consolas: el receptor no pide clave y cada ID nuevo crea estacion.
+MAX_CONSOLAS = 20
+
+# Nombre Wunderground -> nombre Ambient equivalente.
+_SINONIMOS = {
+    "indoortempf": "tempinf",
+    "indoorhumidity": "humidityin",
+    "absbaromin": "baromabsin",
+    "rainin": "hourlyrainin",
+}
+
+# Campos que se guardan. El resto se anota en el diagnostico de la consola.
+_CAMPOS_USADOS = {
+    "tempf", "humidity", "baromin", "baromabsin", "windspeedmph", "winddir",
+    "solarradiation", "hourlyrainin", "dailyrainin", "weeklyrainin",
+    "monthlyrainin", "yearlyrainin", "eventrainin", "rainratein", "tempinf",
+    "humidityin", "windgustmph", "windspdmph_avg10m", "windgustmph_10m",
+    "uv", "dateutc",
+}
+# Identifican la consola o son de tramite: no son datos.
+_CAMPOS_TRAMITE = {"id", "password", "passkey", "mac", "action", "realtime",
+                   "rtfreq", "softwaretype", "stationtype"}
+_CAMPOS_SECRETOS = {"id", "password", "passkey", "mac"}
 
 _MPH_A_MS = 0.44704
 _IN_A_MM = 25.4
@@ -59,14 +86,45 @@ def _en_rango(variable, valor):
     return valor
 
 
+def normalizar(params):
+    """Claves en minusculas y con el nombre Ambient."""
+    salida = {}
+    for clave, valor in params.items():
+        clave = str(clave).lower()
+        clave = _SINONIMOS.get(clave, clave)
+        if salida.get(clave) in (None, ""):
+            salida[clave] = valor
+    return salida
+
+
+def diagnostico(params, campos, advertencias):
+    """
+    Que mando la consola en su ultimo reporte y que se hizo con ello.
+
+    Sirve para ver de un vistazo si un sensor no llega, llega vacio o llega
+    con un nombre desconocido. Nunca guarda la clave ni el identificador.
+    """
+    normal = normalizar(params)
+    datos = {k: str(v)[:60] for k, v in normal.items()
+             if k not in _CAMPOS_SECRETOS}
+    return {
+        "recibido": dict(list(datos.items())[:60]),
+        "guardado": sorted(k for k in campos if k != "timestamp"),
+        "sin_sensor": sorted(
+            k for k in datos if k in _CAMPOS_USADOS and k != "dateutc"
+            and _num(datos[k]) is None),
+        "sin_usar": sorted(k for k in datos if k not in _CAMPOS_USADOS
+                           and k not in _CAMPOS_TRAMITE)[:40],
+        "avisos": advertencias,
+    }
+
+
 def traducir_ambient(params):
     """Traduce query params Ambient/Ecowitt a campos de Lectura."""
     advertencias = []
     campos = {}
 
-    # La consola manda algunas claves en mayusculas (UV, ID, PASSWORD...):
-    # se normaliza todo a minusculas para no perderlas.
-    params = {str(k).lower(): v for k, v in params.items()}
+    params = normalizar(params)
 
     tempf = _num(params.get("tempf"))
     if tempf is not None:
@@ -84,16 +142,26 @@ def traducir_ambient(params):
         else:
             campos["humedad_relativa"] = h
 
+    # Hay dos presiones: la relativa (llevada a nivel del mar, ~30 inHg) y la
+    # absoluta, que a los ~2.150 m de Manizales ronda 23,3 inHg (~790 hPa).
+    # Si la consola no esta calibrada manda la absoluta tambien en baromin:
+    # se guarda como lo que es, no se tira ni se hace pasar por relativa.
+    abs_in = _num(params.get("baromabsin"))
+    if abs_in is not None:
+        if 18.0 <= abs_in <= 32.0:
+            campos["presion_absoluta"] = round(abs_in * _INHG_A_HPA, 1)
+        else:
+            advertencias.append(f"presion absoluta fuera de rango ({abs_in} inHg)")
     baro = _num(params.get("baromin"))
-    if baro is None:
-        # Algunas consolas mandan presion absoluta en otro campo.
-        baro = _num(params.get("baromabsin"))
     if baro is not None:
-        # El RANGOS del proyecto (400-900 hPa) es para presion de estacion
-        # en Manizales (~600 hPa); el Ambient manda QNH (~1013 hPa). Se
-        # acepta el rango de consola 26-32 inHg y se guarda tal cual.
         if 26.0 <= baro <= 32.0:
             campos["presion_barometrica"] = round(baro * _INHG_A_HPA, 1)
+        elif 18.0 <= baro < 26.0:
+            campos.setdefault("presion_absoluta",
+                              round(baro * _INHG_A_HPA, 1))
+            advertencias.append(
+                "presion relativa sin calibrar en la consola: "
+                f"manda la absoluta ({baro} inHg)")
         else:
             advertencias.append(f"presion fuera de rango ({baro} inHg)")
 
@@ -147,7 +215,6 @@ def traducir_ambient(params):
     _lluvia("rainratein", "lluvia_tasa", "tasa de lluvia")
 
     # Sensores interiores + viento extra + UV (todo opcional).
-    # Sensores interiores + viento extra + UV (todo opcional).
     t_in = _num(params.get("tempinf"))
     if t_in is not None:
         c = (t_in - 32.0) * 5.0 / 9.0
@@ -183,13 +250,10 @@ def traducir_ambient(params):
         else:
             advertencias.append(f"uv fuera de rango ({uv})")
 
-    abs_in = _num(params.get("baromabsin"))
-    if abs_in is not None and 26.0 <= abs_in <= 32.0:
-        campos["presion_absoluta"] = round(abs_in * _INHG_A_HPA, 1)
-
     ts = None
     dateutc = (params.get("dateutc") or "").strip()
-    if dateutc:
+    # "now" es parte del protocolo: usar la hora de llegada.
+    if dateutc and dateutc.lower() != "now":
         for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
             try:
                 ingenuo = datetime.strptime(dateutc, fmt)
@@ -199,6 +263,11 @@ def traducir_ambient(params):
                 continue
         if ts is None:
             advertencias.append(f"dateutc no reconocido ({dateutc})")
+        elif ts > timezone.now() + timedelta(minutes=10) or ts.year < 2020:
+            # Reloj de la consola mal puesto (tipico tras un corte de luz):
+            # una lectura con fecha futura taparia a todas las siguientes.
+            advertencias.append(f"reloj de la consola errado ({dateutc})")
+            ts = None
     if ts is None:
         ts = timezone.now()
     campos["timestamp"] = ts
@@ -223,3 +292,26 @@ def estacion_ambient():
                   "activa": True},
     )
     return est
+
+
+def estacion_de_consola(device_id):
+    """
+    Estacion propia de esa consola; la crea si es nueva.
+
+    Cada consola necesita la suya: compartir la 99 mezclaria las lecturas de
+    dos aparatos. Devuelve None si ya se llego a MAX_CONSOLAS.
+    """
+    with transaction.atomic():
+        consola = (ConsolaAmbient.objects.select_related("estacion")
+                   .filter(pk=device_id).first())
+        if consola is not None and consola.estacion_id is not None:
+            return consola.estacion
+        if consola is None and ConsolaAmbient.objects.count() >= MAX_CONSOLAS:
+            return None
+        if not ConsolaAmbient.objects.filter(
+                estacion_id=AMBIENT_CODIGO).exists():
+            return estacion_ambient()
+        ultimo = Estacion.objects.aggregate(m=Max("codigo"))["m"]
+        return Estacion.objects.create(
+            codigo=max(ultimo, AMBIENT_CODIGO) + 1,
+            nombre=f"Ambient {device_id}"[:100], campus=AMBIENT_CAMPUS)
