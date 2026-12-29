@@ -120,3 +120,5 @@ dialog .acciones { margin-top: 20px; }
   .tecnico dl { grid-template-columns: 1fr; gap: 2px; }
   .tecnico dd { margin-bottom: 8px; }
 }
+
+.acciones-datos { display: flex; gap: 8px; flex-wrap: wrap; }

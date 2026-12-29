@@ -60,7 +60,10 @@
   <section class="panel" aria-labelledby="t-graficas">
     <div class="panel-cab">
       <h2 id="t-graficas">Lo que registró {{ consola.nombre }}</h2>
-      <a id="csv" class="boton" href="#">Descargar CSV</a>
+      <div class="acciones-datos">
+        <a id="excel" class="boton" href="#">Descargar Excel</a>
+        <a id="csv" class="boton" href="#">Descargar CSV</a>
+      </div>
     </div>
     <div id="tramos" class="selector" role="group" aria-label="Periodo"></div>
     <p id="lectura" class="lectura" aria-live="polite"></p>

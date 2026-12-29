@@ -7,7 +7,14 @@ Se ejecutan con:
 
 Usan el cliente de pruebas de Django y una base temporal: no tocan db.sqlite3.
 """
+import io
+import re
+import zipfile
+from datetime import date, datetime, timedelta
+
+from django.core.cache import cache
 from django.test import TestCase
+from django.utils import timezone
 
 from estaciones.models import Estacion, Lectura
 
@@ -457,3 +464,219 @@ class DashboardDatosTests(TestCase):
         self.assertEqual(d["temperatura"]["anios"], 7)
         self.assertEqual(d["precipitacion"]["normal"], 60.0)
         self.assertIsNone(d["humedad_relativa"])      # no suministrada
+
+
+class CompararTests(TestCase):
+    """Comparador de periodos: /comparar/ y su API."""
+
+    URL = "/api/v1/comparar/"
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.nubia = Estacion.objects.create(
+            codigo=24, nombre="La Nubia", campus="x")
+        cls.palo = Estacion.objects.create(
+            codigo=29, nombre="Palogrande", campus="x")
+
+    def setUp(self):
+        cache.clear()
+
+    def _dia(self, est, dia, temp, lluvia=0.1, horas=range(24)):
+        """Dos lecturas por hora local; la segunda, 1 grado mas."""
+        base = timezone.make_aware(datetime.combine(dia, datetime.min.time()))
+        Lectura.objects.bulk_create([
+            Lectura(estacion=est, timestamp=base + timedelta(hours=h, minutes=m),
+                    temperatura=temp + h / 10 + (m > 0), humedad_relativa=80,
+                    presion_barometrica=600, velocidad_viento=1,
+                    radiacion_solar=100, precipitacion=lluvia)
+            for h in horas for m in (0, 30)])
+
+    def _get(self, unidad, *periodos, ruta="", **extra):
+        r = self.client.get(self.URL + ruta, {
+            "unidad": unidad, "p": periodos, **extra})
+        return r.json()
+
+    def test_dia_por_hora_exacta(self):
+        self._dia(self.nubia, date(2020, 5, 10), 10)
+        self._dia(self.nubia, date(2021, 5, 10), 12, lluvia=0)
+        a, b = self._get("dia", "24:2020-05-10", "24:2021-05-10")["periodos"]
+        self.assertEqual(a["stats"]["t_avg"], 11.65)
+        self.assertEqual((a["stats"]["t_min"], a["stats"]["t_max"]), (10, 13.3))
+        self.assertEqual(a["cuando"]["t_max"], "10 may 2020, 23:00")
+        self.assertEqual(a["stats"]["lluvia"], 4.8)
+        self.assertEqual(a["cobertura"]["temperatura"], 100)
+        self.assertEqual(len(a["puntos"]), 24)
+        self.assertEqual(a["puntos"][3]["precipitacion"], 0.2)
+        self.assertEqual(b["stats"]["lluvia"], 0)
+
+    def test_solo_unas_horas(self):
+        self._dia(self.nubia, date(2020, 5, 10), 10)
+        p = self._get("dia", "24:2020-05-10", horas="6-8")["periodos"][0]
+        self.assertEqual([x["i"] for x in p["puntos"]], [6, 7])
+        self.assertEqual(p["stats"]["lluvia"], 0.4)
+        self.assertEqual(p["cobertura"]["temperatura"], 100)
+        p = self._get("dia", "24:2020-05-10", horas="22-2")["periodos"][0]
+        self.assertEqual([x["i"] for x in p["puntos"]], [0, 1, 22, 23])
+
+    def test_semana_mes_anio_y_rango(self):
+        for d in range(1, 11):
+            self._dia(self.nubia, date(2020, 5, d), d)
+        j = self._get("semana", "24:2020-05-06")
+        self.assertEqual(j["periodos"][0]["etiqueta"], "4 may a 10 may 2020")
+        self.assertEqual(j["periodos"][0]["cobertura"]["temperatura"], 100)
+        self.assertEqual(len(j["eje"]), 168)
+        p = self._get("mes", "24:2020-05")["periodos"][0]
+        self.assertEqual(len(p["puntos"]), 10)      # lo que falta no aparece
+        self.assertEqual(p["cobertura"]["temperatura"], 32)
+        p = self._get("anio", "24:2020")["periodos"][0]
+        self.assertEqual([x["i"] for x in p["puntos"]], [4])
+        self.assertEqual(p["stats"]["lluvia"], 48.0)
+        p = self._get("rango", "24:2020-05-02~2020-05-04")["periodos"][0]
+        self.assertEqual([x["i"] for x in p["puntos"]], [0, 1, 2])
+
+    def test_momento_usa_la_lectura_mas_cercana(self):
+        self._dia(self.nubia, date(2020, 5, 10), 10)
+        p = self._get("momento", "24:2020-05-10T14:25")["periodos"][0]
+        self.assertEqual(p["cuando"]["lectura"], "14:30")
+        self.assertEqual(p["stats"]["t_avg"], 12.4)
+        p = self._get("momento", "24:2019-05-10T14:25")["periodos"][0]
+        self.assertEqual((p["stats"], p["puntos"]), ({}, []))
+
+    def test_coincide_con_el_historial(self):
+        self._dia(self.nubia, date(2020, 5, 10), 10)
+        self._dia(self.nubia, date(2020, 7, 1), 15, horas=range(5))
+        h = self.client.get("/api/v1/estaciones/historial/",
+                            {"estacion": 24}).json()["filas"][0]
+        s = self._get("anio", "24:2020")["periodos"][0]["stats"]
+        for campo in ("t_avg", "t_min", "t_max", "h_avg", "lluvia", "p_avg",
+                      "v_avg", "v_max", "r_avg", "r_max"):
+            self.assertAlmostEqual(h[campo], s[campo], places=2, msg=campo)
+
+    def test_lecturas_nuevas_actualizan_la_hora(self):
+        dia = date(2020, 5, 10)
+        self._dia(self.nubia, dia, 10, horas=[5])
+        self._get("dia", "24:2020-05-10")
+        Lectura.objects.create(
+            estacion=self.nubia, temperatura=30, timestamp=timezone.make_aware(
+                datetime(2020, 5, 10, 5, 45)))
+        s = self._get("dia", "24:2020-05-10")["periodos"][0]["stats"]
+        self.assertEqual((s["t_max"], s["t_avg"]), (30, 17.33))
+
+    def test_lluvia_sospechosa_fuera(self):
+        self._dia(self.nubia, date(2005, 11, 1), 10, lluvia=50)
+        p = self._get("dia", "24:2005-11-01")["periodos"][0]
+        self.assertIsNone(p["stats"]["lluvia"])
+        self.assertEqual(p["cobertura"]["precipitacion"], 0)
+        self.assertTrue(p["avisos"])
+
+    def test_parecidos_y_en_comun(self):
+        temperaturas = {1: 10, 2: 20, 3: 10.1, 4: 15, 5: 25, 6: 12, 7: 18}
+        for d, t in temperaturas.items():
+            self._dia(self.nubia, date(2020, 5, d), t)
+        self._dia(self.palo, date(2020, 5, 1), 10)
+        self._dia(self.nubia, date(2020, 5, 8), 10, horas=range(6))
+        j = self._get("dia", "24:2020-05-01", ruta="parecidos/")
+        self.assertEqual(j["parecidos"][0]["clave"], "2020-05-03")
+        self.assertEqual(j["revisados"], 6)         # el dia 8 esta incompleto
+        j = self._get("dia", "24:2020-05-01", ruta="parecidos/", en="otra")
+        self.assertEqual([p["estacion"] for p in j["parecidos"]], [29])
+        j = self._get("dia", "24:2020-05-08", ruta="parecidos/")
+        self.assertIn("faltan datos", j["motivo"])
+        s = self._get("dia", "24:2020-05-01", "24:2020-05-05",
+                      "24:2020-05-08")["similitud"]
+        self.assertIn("Humedad", [r["rasgo"] for r in s["en_comun"]])
+        self.assertIn("Temperatura promedio",
+                      [r["rasgo"] for r in s["distintos"]])
+        self.assertEqual((s["faltan"][0], len(s["faltan"][2])), ([], 5))
+
+    def test_rechaza_lo_mal_escrito(self):
+        for unidad, p, extra in (
+                ("dia", "24:2020-13-01", {}), ("dia", "99:2020-01-01", {}),
+                ("siglo", "24:2020", {}), ("mes", "24:2020-5", {}),
+                ("anio", "24:abcd", {}), ("momento", "24:2020-01-01", {}),
+                ("rango", "24:2020-02-01~2020-01-01", {}),
+                ("rango", "24:2010-01-01~2020-01-01", {}),
+                ("dia", "24:2020-01-01", {"horas": "5-5"})):
+            self.assertFalse(self._get(unidad, p, **extra)["ok"], (unidad, p))
+        self.assertFalse(self._get(
+            "anio", *[f"24:{a}" for a in range(2010, 2017)])["ok"])
+
+    def test_pagina(self):
+        self.assertContains(self.client.get("/comparar/"),
+                            "Todavía no hay datos")
+        self._dia(self.nubia, date(2020, 5, 10), 10)
+        self.assertContains(self.client.get("/comparar/"), 'id="periodos"')
+
+    # --- Excel ---
+
+    def _excel(self, url):
+        """(textos, xml de las graficas) de un .xlsx descargado."""
+        r = self.client.get(url)
+        self.assertEqual(r.status_code, 200, url)
+        self.assertIn(".xlsx", r["Content-Disposition"])
+        z = zipfile.ZipFile(io.BytesIO(r.content))
+        partes = {n: z.read(n).decode() for n in z.namelist()}
+        return (partes["xl/sharedStrings.xml"],
+                [x for n, x in partes.items() if n.startswith("xl/charts/")],
+                [x for n, x in partes.items()
+                 if n.startswith("xl/worksheets/sheet")])
+
+    def test_excel_de_la_comparacion(self):
+        for d, t in ((1, 10), (2, 20), (3, 10.1), (4, 15), (5, 25), (6, 12)):
+            self._dia(self.nubia, date(2020, 5, d), t)
+        textos, graficas, hojas = self._excel(
+            self.URL + "excel/?unidad=dia&p=24:2020-05-01&p=24:2020-05-05")
+        self.assertEqual((len(graficas), len(hojas)), (6, 5))
+        self.assertIn("5 may 2020", textos)
+        self.assertIn("Los más parecidos a 1 may 2020", textos)
+        # 11.65 y 26.65 de promedio: la diferencia es una formula viva.
+        self.assertRegex(hojas[0], r"<f>ROUND\(C7-C\$6,1\)</f><v>15(\.0)?</v>")
+        for u, p in (("momento", "2020-05-01T10:00"), ("semana", "2020-05-01"),
+                     ("mes", "2020-05"), ("anio", "2020"),
+                     ("rango", "2020-05-01~2020-05-03"), ("dia", "2019-01-01")):
+            self._excel(f"{self.URL}excel/?unidad={u}&p=24:{p}&p=29:{p}")
+        self.assertEqual(self.client.get(
+            self.URL + "excel/?unidad=dia&p=24:x").status_code, 400)
+
+    def test_excel_del_historial(self):
+        self._dia(self.nubia, date(2020, 5, 10), 10)
+        self._dia(self.nubia, date(2022, 5, 10), 10)
+        self._dia(self.palo, date(2020, 5, 10), 12)
+        url = "/api/v1/estaciones/historial/excel/?estacion=24"
+        textos, graficas, hojas = self._excel(url + "&comparar=29")
+        self.assertEqual((len(graficas), len(hojas)), (11, 4))
+        self.assertIn("2021", textos)               # el hueco se ve, vacio
+        self.assertIn("Sin datos", textos)
+        self.assertIn("Las dos estaciones", self._libro_hojas(
+            url + "&comparar=29"))
+        for resto in ("&anio=2020", "&anio=2020&mes=5",
+                      "&anio=2020&mes=5&dia=10",
+                      "&anio=2020&mes=5&dia=10&crudos=1", "&anio=1999"):
+            self._excel(url + resto)
+        self.assertEqual(self.client.get(
+            url.replace("24", "x")).status_code, 400)
+
+    def _libro_hojas(self, url):
+        z = zipfile.ZipFile(io.BytesIO(self.client.get(url).content))
+        return re.findall(r'<sheet name="([^"]+)"',
+                          z.read("xl/workbook.xml").decode())
+
+    def test_un_anio_nuevo_entra_solo(self):
+        """Llegan datos de 2027 y todo los incluye sin tocar nada."""
+        self._dia(self.nubia, date(2026, 12, 31), 10)
+        self._get("anio", "24:2026")
+        self.client.get("/api/v1/estaciones/historial/?estacion=24")
+        self._dia(self.nubia, date(2027, 1, 1), 20)
+        a, b = self._get("anio", "24:2026", "24:2027")["periodos"]
+        self.assertEqual((a["stats"]["t_max"], b["stats"]["t_min"]), (13.3, 20))
+        self.assertContains(self.client.get("/comparar/"), "2027-01-01")
+        cache.clear()                  # el historial se guarda 10 minutos
+        filas = self.client.get(
+            "/api/v1/estaciones/historial/?estacion=24").json()["filas"]
+        self.assertEqual([f["clave"] for f in filas], ["2026", "2027"])
+        self.assertEqual(filas[1]["t_min"], 20)
+        self.assertIn("2027", self._excel(
+            "/api/v1/estaciones/historial/excel/?estacion=24")[0])
+        # Una semana a caballo entre los dos anios.
+        p = self._get("semana", "24:2027-01-01")["periodos"][0]
+        self.assertEqual((p["clave"], len(p["puntos"])), ("2026-12-28", 48))

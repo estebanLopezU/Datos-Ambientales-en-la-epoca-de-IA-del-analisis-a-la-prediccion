@@ -343,6 +343,29 @@ y las paginas de internet solo pueden mirar.
 - **Eliminar:** la quita conservando sus lecturas (vuelve al agregarla con el
   mismo ID) o borra todo, escribiendo el ID para confirmar.
 
+## Comparar periodos (`/comparar/`)
+
+Pone lado a lado hasta 6 periodos de La Nubia y Palogrande: una hora exacta,
+dias, semanas, meses, anios o fechas libres, con todo el dia o solo unas horas.
+
+- Grafica superpuesta y tabla con promedio o total, extremos con su fecha,
+  diferencia con el primero y porcentaje de horas con datos.
+- **En que se parecen:** que quedo casi igual y que muy distinto. Se mide contra
+  lo que suelen variar los periodos de ese tipo: menos de 0,5 desviaciones
+  tipicas es casi igual; mas de 1,5, muy distinto.
+- **Buscar parecidos:** revisa toda la historia y ordena los mas cercanos en
+  temperatura (promedio, minima y maxima), humedad, viento, radiacion y lluvia.
+  Solo entran los que tienen al menos 80 % de las horas con datos.
+- Excel con el comparativo, las graficas, los datos y los parecidos; CSV y enlace
+  que guarda la comparacion.
+
+El historial y las consolas tambien se descargan en Excel con graficas
+(`estaciones/excel.py`). El archivo no cambia solo: con datos nuevos se descarga
+otra vez. La pagina si se actualiza sola, tambien al empezar un anio nuevo.
+
+Usa la tabla `ResumenHora`, que se actualiza sola. La primera vez se llena con
+`python manage.py actualizar_resumenes` (~25 s; lo hace el script de arranque).
+
 ## Compartir en vivo por internet (tunel)
 
 ```powershell
@@ -395,6 +418,7 @@ $env:ALLOWED_HOSTS = "IP_DEL_SERVIDOR"; .\scripts\05_arrancar_servidor.ps1
 # Linux
 python3.12 -m venv ~/venv && ~/venv/bin/pip install -r requirements.txt
 ~/venv/bin/python manage.py migrate
+~/venv/bin/python manage.py actualizar_resumenes
 ALLOWED_HOSTS=IP_DEL_SERVIDOR ~/venv/bin/python manage.py runserver 0.0.0.0:5000
 ```
 

@@ -426,6 +426,7 @@ async function cargarSerie(nuevo) {
   dibujarTodo();
   pintarTabla();
   $('csv').href = api('csv', tramo || {});
+  $('excel').href = api('excel', tramo || {});
   const hayHueco = vistas.some((v) => trozos(v.g).length > 1);
   $('nota-huecos').hidden = !hayHueco;
   $('nota-huecos').textContent = `Donde la línea se corta, ${CONSOLA} no estaba enviando datos. Esos ratos no se rellenan.`;

@@ -982,6 +982,9 @@ async function cargarHistorial(bloque) {
   if (h.crudos) params.set('crudos', '1');
 
   const pedido = ++h.pedido;
+  const aExcel = new URLSearchParams(params);
+  if (h.comparar) aExcel.set('comparar', h.comparar);
+  bloque.querySelector('.js-hist-excel').href = `${URL_HISTORIAL}excel/?${aExcel}`;
   tabla.innerHTML = '<p class="historial-cargando">cargando&hellip;</p>';
   try {
     const pedir = async () => (await fetch(`${URL_HISTORIAL}?${params}`)).json();

@@ -434,6 +434,15 @@ class PanelLunaTest(TestCase):
         j = self.client.get("/api/v1/ambient/serie/?dia=2026-10-16").json()
         self.assertEqual(j["puntos"][0]["direccion_viento"] % 360, 0)
 
+    def test_excel_del_tramo(self):
+        self._lectura(0)
+        self._lectura(60)
+        r = self.client.get("/api/v1/ambient/excel/?dia=2026-10-16")
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.content.startswith(b"PK"))
+        r = self.client.get("/api/v1/ambient/excel/?dia=2020-01-01")
+        self.assertEqual(r.status_code, 404)
+
     def test_csv_con_las_lecturas_originales(self):
         self._lectura(0, temperatura=21.5)
         self._lectura(1)
