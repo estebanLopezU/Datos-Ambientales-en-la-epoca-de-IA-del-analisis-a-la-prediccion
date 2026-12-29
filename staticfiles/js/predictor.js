@@ -322,8 +322,8 @@ function alFinal() { const c = $('mensajes'); c.scrollTop = c.scrollHeight; }
 function globoIA(m) {
   return nodo('div', 'suya', nodo('div', 'texto', m.respuesta),
     m.cifras_dudosas.length ? nodo('p', 'aviso', `Revisa estas cifras, no están tal cual en los datos: ${m.cifras_dudosas.join('; ')}.`) : null,
-    nodo('details', '', nodo('summary', '', `${m.modelo.split('/').pop().replace(':free', '')} · ${fecha(m.creado)} · ver lo que se envió`),
-      nodo('p', '', 'Esto es todo lo que salió de este equipo, sin nombres, IP ni ubicación:'), nodo('pre', '', m.enviado)));
+    nodo('details', '', nodo('summary', '', `${m.modelo.startsWith('nvidia-nim/') ? 'NVIDIA · ' : ''}${m.modelo.split('/').pop().replace(':free', '')} · ${fecha(m.creado)} · ver lo que se envió`),
+      nodo('p', '', 'Esto es todo lo que salió de este equipo. La conversación completa se guarda solo aquí:'), nodo('pre', '', m.enviado)));
 }
 function pintarSugerencias() {
   $('sugerencias').replaceChildren(...(!OP.ia || !OP.clave || corte ? [] : SUGIERE[tipo].map((t) => {
@@ -404,7 +404,7 @@ async function preguntar(texto) {
   decir(); alFinal();
   const reloj = setInterval(decir, 1000);
   try {
-    const r = await enviarJson(API_IA, { tipo, datos: pide[tipo], pregunta: texto, conversacion: charla }, { signal: mia.signal });
+    const r = await enviarJson(API_IA, { tipo, datos: pide[tipo], pregunta: texto, conversacion: charla, nvidia: OP.nvidia && $('nvidia').checked }, { signal: mia.signal });
     if (!(r.headers.get('Content-Type') || '').includes('ndjson')) {
       error = (await r.json()).error;
     } else {
@@ -422,6 +422,7 @@ async function preguntar(texto) {
             llego = true; caja.textContent = j.texto;
             if (abajo) alFinal();
           }
+          if (j.ocultos) pregunta.after(nodo('p', 'ocultado', `Protegido: antes de enviar se ocultó ${j.ocultos.join(', ')}.`));
           if (j.error) error = j.error;
           if (j.fin) fin = j;
         }
@@ -456,6 +457,12 @@ $('pregunta').addEventListener('keydown', (ev) => {
   if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); preguntar($('pregunta').value); }
 });
 $('form-ia').addEventListener('submit', (ev) => { ev.preventDefault(); preguntar($('pregunta').value); });
+// Apagada hasta que la persona la marque; se recuerda en este navegador.
+$('permiso').hidden = !OP.nvidia;
+try { $('nvidia').checked = localStorage.getItem('ia-nvidia') === 'si'; } catch (e) { /* sin memoria */ }
+$('nvidia').addEventListener('change', () => {
+  try { localStorage.setItem('ia-nvidia', $('nvidia').checked ? 'si' : 'no'); } catch (e) { /* sin memoria */ }
+});
 $('nueva').addEventListener('click', () => { nuevaCharla(); pintarHistorial(); $('pregunta').focus(); });
 if (!OP.ia || !OP.clave) {
   document.querySelector('.chat-marco').replaceChildren(nodo('p', 'nota', OP.ia

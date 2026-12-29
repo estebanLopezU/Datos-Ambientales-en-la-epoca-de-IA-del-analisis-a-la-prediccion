@@ -5,6 +5,7 @@ no se publica en Vercel ni sale por el tunel.
 """
 import hashlib
 import json
+import logging
 import re
 import time
 from functools import wraps
@@ -15,13 +16,15 @@ from django.shortcuts import render
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 
-from . import ia, predictor
+from . import ia, predictor, privacidad
 from .api.ambient_gestion import puede_gestionar
 from .api.ambient_vistas import lugar_consola
 from .comparar import Invalido
 from .estaticos import version_estaticos
 from .models import ConsolaAmbient, ConversacionIA, Estacion, MensajeIA
 from .views import ESTACIONES_PRINCIPALES
+
+log = logging.getLogger(__name__)
 
 MAX_CONSOLAS = 4
 GUARDADAS = 200             # conversaciones que se conservan
@@ -258,7 +261,7 @@ def _nombres(reales):
             generico = f"Consola {n}"
             reales[generico] = c.nombre
         alias.append((c.pk, generico))
-    return ia.Nombres(reales, alias)
+    return privacidad.Nombres(reales, alias)
 
 
 def _contexto(tipo, q, pregunta):
@@ -308,7 +311,8 @@ def _mensaje(m):
 def api_ia(request):
     """
     POST /api/v1/predictor/ia/
-    {"tipo", "datos": {...}, "pregunta", "conversacion": id o null}
+    {"tipo", "datos": {...}, "pregunta", "conversacion": id o null,
+     "nvidia": true solo si se marco la casilla}
 
     Responde un JSON por linea: {"texto": lo que va} varias veces y al final
     {"fin": mensaje, "conversacion": id} o {"error": ...}. Del navegador solo
@@ -341,11 +345,16 @@ def api_ia(request):
     mensajes = []
     for m in reversed(previos):
         mensajes += [
-            {"role": "user", "content": nombres.ocultar(m.pregunta)},
+            {"role": "user", "content": nombres.proteger(m.pregunta)[0]},
             {"role": "assistant", "content": nombres.ocultar(m.respuesta[:1500])}]
+    limpia, ocultos = nombres.proteger(pregunta)
     mensajes.append({"role": "user", "content":
-                     f"DATOS\n{datos}\n\nPREGUNTA\n{nombres.ocultar(pregunta)}"})
+                     f"DATOS\n{datos}\n\nPREGUNTA\n{limpia}"})
     enviado = "\n\n".join(m["content"] for m in mensajes)
+    if nombres.fuga(enviado):               # ultima barrera: no sale nada
+        log.error("un dato privado iba a salir hacia la IA; se detuvo")
+        return _error("No se envió nada: quedaba un dato privado en el texto. "
+                      "Escribe la pregunta de otra forma.")
 
     def linea(**x):
         return json.dumps(x, ensure_ascii=False) + "\n"
@@ -353,8 +362,11 @@ def api_ia(request):
     def responder():
         texto = modelo = ""
         ultimo = 0.0
+        if ocultos:
+            yield linea(ocultos=ocultos)
         try:
-            for texto, modelo in ia.conversar(mensajes):
+            for texto, modelo in ia.conversar(
+                    mensajes, nvidia=j.get("nvidia") is True):
                 if time.monotonic() - ultimo > 0.08:
                     ultimo = time.monotonic()
                     yield linea(texto=nombres.mostrar(texto))
@@ -427,5 +439,6 @@ def pagina(request):
                          ConsolaAmbient.objects.filter(
                              activa=True, estacion__isnull=False)],
             "max_consolas": MAX_CONSOLAS, "max_pregunta": MAX_PREGUNTA,
-            "ia": puede_gestionar(request), "clave": bool(ia.clave())},
+            "ia": puede_gestionar(request), "clave": bool(ia.clave()),
+            "nvidia": bool(ia.clave("NVIDIA_API_KEY"))},
         "version_estaticos": version_estaticos()})

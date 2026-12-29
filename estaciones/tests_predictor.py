@@ -16,11 +16,11 @@ from unittest.mock import patch
 from django.conf import settings
 from django.core.cache import cache
 from django.core.management import CommandError, call_command
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 from django.urls import clear_url_caches
 from django.utils import timezone
 
-from estaciones import ia, predictor
+from estaciones import ia, predictor, privacidad
 from estaciones.models import (
     ConsolaAmbient, ConversacionIA, Estacion, Lectura, MensajeIA)
 
@@ -39,7 +39,7 @@ class IATest(TestCase):
             p.start()
             self.addCleanup(p.stop)
 
-    def _preguntar(self, **modelos):
+    def _preguntar(self, nvidia=False, **modelos):
         """modelos: nombre=lista de textos, excepciones o eventos a esperar."""
         usados = []
 
@@ -54,7 +54,7 @@ class IATest(TestCase):
                 yield x, modelo
         with patch.object(ia, "_transmitir", transmitir):
             try:
-                return list(ia.conversar([])), usados
+                return list(ia.conversar([], nvidia=nvidia)), usados
             except ia.SinIA as exc:
                 return str(exc), usados
 
@@ -97,6 +97,37 @@ class IATest(TestCase):
             a=[_http(429, b"Rate limit exceeded: free-models-per-day")])
         self.assertIn("cupo", r)
 
+    def test_nvidia_solo_con_permiso(self):
+        nv = {ia.DE_NVIDIA[0]: ["Hola"], "lento": [_http(404)]}
+        for permiso in (False, True):
+            with patch.object(ia, "rapidos", return_value=["a"]), \
+                    patch.object(ia, "TIEMPO_S", 0.5):
+                r, usados = self._preguntar(nvidia=permiso, **nv)
+            self.assertEqual(ia.DE_NVIDIA[0] in usados, permiso)
+            self.assertEqual(r == [("Hola", ia.DE_NVIDIA[0])], permiso)
+
+    def test_sin_cupo_en_openrouter_contesta_nvidia(self):
+        agotado = [_http(429, b"free-models-per-day")]
+        r, _ = self._preguntar(nvidia=True, a=agotado, lento=[_http(404)],
+                               **{ia.DE_NVIDIA[0]: ["Hola"]})
+        self.assertEqual(r, [("Hola", ia.DE_NVIDIA[0])])
+
+    def test_nunca_modelos_de_pago(self):
+        patch.stopall()
+        with patch.object(ia, "_ajustes", return_value={
+                "OPENROUTER_MODELOS": "caro/modelo, otro/gratis:free"}):
+            self.assertEqual(ia.rapidos(), ["otro/gratis:free", *ia.RAPIDOS])
+        for m in (*ia.RAPIDOS, *ia.LENTOS):
+            self.assertTrue(m.endswith((":free", "/free")), m)
+
+    def test_cada_clave_va_a_su_dueno(self):
+        for modelo, sitio in (("a", "openrouter.ai"),
+                              (ia.DE_NVIDIA[0], "api.nvidia.com")):
+            with patch("urllib.request.urlopen", return_value=io.BytesIO(
+                    b'data: {"choices": [{"delta": {"content": "x"}}]}')) as u:
+                list(ia._transmitir(modelo, [], "k"))
+            self.assertIn(sitio, u.call_args.args[0].full_url)
+
     def test_transmision_y_proveedor_que_no_guarda(self):
         lineas = [b": OPENROUTER PROCESSING\n", b"\n"] + [
             b"data: " + json.dumps(
@@ -122,18 +153,63 @@ class IATest(TestCase):
             "1306.8 mm, 21.5 °C"), [])
         self.assertEqual(ia.cifras_inventadas("Hasta 37,4 °C", "21.5"), ["37,4"])
 
-    def test_nombres_de_ida_y_vuelta(self):
-        n = ia.Nombres({"Estación A": "La Nubia", "Consola 1": "LUNA",
-                        "Consola 10": "Sur"}, [("Nubia", "Estación A")])
-        self.assertEqual(
-            n.ocultar("¿La nubia o nubia? luna en 192.168.1.5, a@b.co, Manizales"),
-            "¿Estación A o Estación A? Consola 1 en [IP], [correo], la zona")
-        self.assertEqual(n.mostrar("Consola 1, Consola 10 y estación A"),
-                         "LUNA, Sur y La Nubia")
-
     def test_limpia_formato(self):
         self.assertEqual(ia.limpiar("<think>x</think># Hoy\n**Calor**\n* uno"),
                          "Hoy\nCalor\n- uno")
+
+
+class PrivacidadTest(SimpleTestCase):
+    """Lo que nunca puede salir, y lo que no hay que estropear."""
+
+    def test_datos_personales(self):
+        for texto, privado in (
+                ("Soy Juan Pérez, ¿lloverá?", "Juan Pérez"),
+                ("me llamo yurleidy gomez y quiero saber", "yurleidy gomez"),
+                ("¿Qué le digo a Yurleidy Gómez?", "Yurleidy"),
+                ("La profesora Restrepo va a salir", "Restrepo"),
+                ("dile a carlos que mañana no", "carlos"),
+                ("Ana María quiere ir", "Ana"),
+                ("escribe a ana.p@unal.edu.co", "ana.p"),
+                ("mi celular es 300 123 4567", "4567"),
+                ("llámame al +57 (300) 123-4567", "123"),
+                ("cédula 1.053.123.456", "456"), ("cc 1053123456", "1053"),
+                ("vivo en la calle 65 # 26-10", "65"),
+                ("vivo en Barrio Palermo", "Palermo"),
+                ("mira https://intranet.x.co/a", "intranet"),
+                ("el servidor 192.168.1.40", "192"),
+                ("equipo 00:1A:2B:3C:4D:5E", "1A"),
+                ("la contraseña es gato12", "gato12"),
+                ("uso sk-or-" + "0123456789abcdef0123", "sk-or"),
+                ("estoy en 5.0689, -75.5174", "5.06"),
+                ("¿Cómo va en Manizales, Caldas?", "Caldas")):
+            limpio, ocultos = privacidad.personales(texto)
+            self.assertNotIn(privado, limpio, texto)
+            self.assertTrue(ocultos, texto)
+
+    def test_no_estropea_las_preguntas(self):
+        for texto in (
+                "¿Lloverá más en Mayo que en Junio de 2027?",
+                "Compara 2017 2018 2019 con el 29-12-2026",
+                "¿Fue mayor el 2026-05-10 o el 3/4/2022?",
+                "Estación A frente a Consola 1: 1.306,8 mm y 19,6 °C",
+                "¿Hará sol? ¿Afecta El Niño? Dame la clave del cambio",
+                "¿Cuál fue el mes más seco entre 2015-2020?",
+                "Explícame esta predicción", "¿Y el Lunes a las 15:00?"):
+            self.assertEqual(privacidad.personales(texto), (texto, []))
+
+    def test_nombres_de_ida_y_vuelta(self):
+        n = privacidad.Nombres(
+            {"Estación A": "La Nubia", "Consola 1": "LUNA", "Consola 10": "Sur"},
+            [("Nubia", "Estación A")])
+        self.assertEqual(n.proteger("¿La nubia o nubia? luna")[0],
+                         "¿Estación A o Estación A? Consola 1")
+        self.assertEqual(n.mostrar("Consola 1, Consola 10 y estación A"),
+                         "LUNA, Sur y La Nubia")
+        self.assertTrue(n.fuga("dato de Luna"))
+        self.assertTrue(n.fuga("en 10.0.0.5"))
+        self.assertFalse(n.fuga("Consola 1: 21.5 °C, 1306.8 mm"))
+        comun = privacidad.Nombres({"Consola 1": "Consola 2", "Consola 3": "Lluvia"})
+        self.assertFalse(comun.fuga("Consola 2. Lluvia de 1 a 6 h"))
 
 
 class PredictorTest(TestCase):
@@ -280,6 +356,23 @@ class PredictorTest(TestCase):
         self.assertEqual(MensajeIA.objects.count(), 0)
         self.assertEqual(self._get("ia/historial", id=pk).status_code, 404)
 
+    def test_barrera_final(self):
+        q = {"estacion": "24", "anio": str(self.anio)}
+        with patch.object(privacidad.Nombres, "fuga", return_value=True), \
+                patch.object(ia, "conversar") as c:
+            r = self._ia("anios", q)
+            self.assertIn("No se envió nada", r.json()["error"])
+            c.assert_not_called()
+
+    def test_avisa_lo_que_oculto_y_aqui_lo_guarda_completo(self):
+        q = {"estacion": "24", "anio": str(self.anio)}
+        with patch.object(ia, "conversar", return_value=iter([("Sí.", "m")])) as c:
+            r = b"".join(self._ia("anios", q, "Soy Juan Pérez, ¿lloverá?")
+                         .streaming_content).decode().splitlines()
+        self.assertEqual(json.loads(r[0]), {"ocultos": ["nombre"]})
+        self.assertNotIn("Juan", json.dumps(c.call_args.args[0]))
+        self.assertIn("Juan", MensajeIA.objects.get().pregunta)
+
     def test_la_pregunta_trae_el_anio_y_el_mes(self):
         anio = self.anio - 3
         q = {"estacion": "24", "anio": str(self.anio)}
@@ -322,6 +415,12 @@ class PredictorTest(TestCase):
             r = self.client.get("/predictor/")
         self.assertContains(r, "Predictor IA")
         self.assertNotContains(r, "sk-or-")
+
+    def test_nvidia_apagada_si_no_se_pide(self):
+        q = {"estacion": "24", "anio": str(self.anio)}
+        with patch.object(ia, "conversar", return_value=iter([("a", "m")])) as c:
+            b"".join(self._ia("anios", q).streaming_content)
+            self.assertIs(c.call_args.kwargs["nvidia"], False)
 
     def test_no_existe_en_internet(self):
         def recargar():
