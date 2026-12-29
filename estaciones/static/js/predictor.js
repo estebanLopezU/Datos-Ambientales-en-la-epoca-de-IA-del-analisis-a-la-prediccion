@@ -459,7 +459,7 @@ $('pregunta').addEventListener('keydown', (ev) => {
 $('form-ia').addEventListener('submit', (ev) => { ev.preventDefault(); preguntar($('pregunta').value); });
 // Apagada hasta que la persona la marque; se recuerda en este navegador.
 $('permiso').hidden = !OP.nvidia;
-try { $('nvidia').checked = localStorage.getItem('ia-nvidia') === 'si'; } catch (e) { /* sin memoria */ }
+try { $('nvidia').checked = localStorage.getItem('ia-nvidia') !== 'no'; } catch (e) { $('nvidia').checked = true; }
 $('nvidia').addEventListener('change', () => {
   try { localStorage.setItem('ia-nvidia', $('nvidia').checked ? 'si' : 'no'); } catch (e) { /* sin memoria */ }
 });

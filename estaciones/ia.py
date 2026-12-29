@@ -11,8 +11,9 @@ Seguridad de los datos:
     guardan ni usan lo enviado. Si no hay ninguno, no hay respuesta: esa
     condicion no se relaja.
   * NVIDIA es rapida, pero los terminos de su clave gratuita (punto 3.3) dejan
-    que use lo enviado para mejorar sus modelos. Por eso esta apagada y solo se
-    usa en las preguntas en que la persona marca la casilla del chat.
+    que use lo enviado para mejorar sus modelos. En este PC es la primera en
+    contestar y se apaga con la casilla del chat; a los visitantes de la pagina
+    compartida no se les ofrece.
   * Las claves viven en .env.openrouter, fuera de git y de Vercel.
 
 La IA no calcula: si menciona una cifra que no se le dio, se avisa a quien lee.
@@ -38,12 +39,13 @@ ARCHIVO_CLAVE = settings.BASE_DIR / ".env.openrouter"
 RAPIDOS = ("google/gemma-4-31b-it:free", "google/gemma-4-26b-a4b-it:free",
            "z-ai/glm-5.3:free")
 LENTOS = ("recursive/flint-v1.1:free", "openrouter/free")
-# Solo con permiso, a la vez que el lento.
+# Con la casilla marcada contesta primero; los demas quedan de respaldo.
 URL_NVIDIA = "https://integrate.api.nvidia.com/v1/chat/completions"
 NVIDIA = "nvidia-nim/"      # prefijo nuestro, para saber a quien se le pide
 DE_NVIDIA = tuple(NVIDIA + m for m in (
     "nvidia/nemotron-3-ultra-550b-a55b", "nvidia/nemotron-3.5-super-vl-120b-a12b",
     "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"))
+ESPERA_NVIDIA_S = 8         # sin una palabra suya, empiezan tambien los demas
 SILENCIO_NVIDIA_S = 12      # sus modelos llenos no avisan: se quedan callados
 PIENSAN = ("z-ai/", "recursive/")   # se les pide pensar poco, para ir rapido
 SILENCIO_S = 30             # sin recibir nada: se da por caido
@@ -179,7 +181,8 @@ def conversar(mensajes, nvidia=False):
     Primero se prueban los rapidos. Si estan llenos, empieza a pensar un lento
     y mientras tanto se vuelve a los rapidos cada pocos segundos: contesta el
     primero que tenga algo que decir. Un intento rechazado no gasta cupo.
-    nvidia=True, solo si la persona lo permitio, suma a NVIDIA a esa carrera.
+    nvidia=True: NVIDIA contesta primero y OpenRouter, que tiene cupo diario,
+    solo se usa si ella falla o tarda.
     """
     llave = clave()
     if not llave:
@@ -190,6 +193,7 @@ def conversar(mensajes, nvidia=False):
     transmitir = _transmitir
     cola, parar, primera = queue.Queue(), threading.Event(), threading.Event()
     listo = threading.Event()               # un rapido ya contesto entero
+    relevo, habla = threading.Event(), threading.Event()    # de NVIDIA
     lista_rapida, espera = rapidos(), RONDA_S
     llave_nvidia = clave("NVIDIA_API_KEY") if nvidia else ""
 
@@ -202,6 +206,8 @@ def conversar(mensajes, nvidia=False):
                 if parar.is_set():
                     return True
                 if texto.strip():
+                    if modelo.startswith(NVIDIA):
+                        habla.set()
                     cola.put(("texto", modelo, (limpiar(texto), usado)))
             cola.put(("fin", modelo, None))
             return True
@@ -215,6 +221,10 @@ def conversar(mensajes, nvidia=False):
             return False if codigo == 429 else None     # None: no insistir
 
     def hilo_rapido():
+        if llave_nvidia:
+            relevo.wait(ESPERA_NVIDIA_S)
+            if habla.is_set():
+                relevo.wait()               # ya contesta: solo si se corta
         quedan = list(lista_rapida)
         while quedan and not parar.is_set():
             for modelo in list(quedan):
@@ -238,9 +248,17 @@ def conversar(mensajes, nvidia=False):
                 return
         cola.put(("sale", "", None))
 
+    def hilo_nvidia():
+        for modelo in DE_NVIDIA:
+            if parar.is_set() or intentar(modelo):
+                return
+            habla.clear()
+        relevo.set()
+        cola.put(("sale", "", None))
+
     hilos = [(hilo_rapido, ()), (hilo_en_orden, (LENTOS,))]
     if llave_nvidia:
-        hilos.append((hilo_en_orden, (DE_NVIDIA,)))
+        hilos.append((hilo_nvidia, ()))
     for f, args in hilos:
         threading.Thread(target=f, args=args, daemon=True).start()
     limite, gana, fuera = time.monotonic() + TIEMPO_S, None, 0
@@ -273,6 +291,7 @@ def conversar(mensajes, nvidia=False):
     finally:
         parar.set()
         primera.set()
+        relevo.set()
     raise SinIA(motivo)
 
 

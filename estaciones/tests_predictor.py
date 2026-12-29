@@ -114,6 +114,23 @@ class IATest(TestCase):
                                **{ia.DE_NVIDIA[0]: ["Hola"]})
         self.assertEqual(r, [("Hola", ia.DE_NVIDIA[0])])
 
+    def test_nvidia_primero_no_gasta_openrouter(self):
+        r, usados = self._preguntar(nvidia=True, a=["No"], **{
+            ia.DE_NVIDIA[0]: ["Hola"]})
+        self.assertEqual((r, usados), (
+            [("Hola", ia.DE_NVIDIA[0])], [ia.DE_NVIDIA[0]]))
+
+    def test_si_nvidia_falla_o_tarda_contesta_openrouter(self):
+        r, usados = self._preguntar(nvidia=True, a=["Hola"])
+        self.assertEqual(r, [("Hola", "a")])
+        self.assertEqual(usados, [*ia.DE_NVIDIA, "a"])
+        nunca = threading.Event()
+        self.addCleanup(nunca.set)
+        with patch.object(ia, "ESPERA_NVIDIA_S", 0.05):
+            r, _ = self._preguntar(nvidia=True, a=["Hola"], **{
+                ia.DE_NVIDIA[0]: [nunca]})
+        self.assertEqual(r, [("Hola", "a")])
+
     def test_nunca_modelos_de_pago(self):
         patch.stopall()
         with patch.object(ia, "_ajustes", return_value={
