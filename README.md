@@ -124,7 +124,7 @@ El proyecto usa **dos bases de datos SQLite**, una local y otra optimizada para 
 
 - Ubicación: raíz del proyecto (se genera en el deploy).
 - Contenido: copia optimizada para Vercel:
-  - Últimos 90 días: resolución total (crudos).
+  - Últimos 90 días con datos de cada estación: resolución total (crudos).
   - 2002 → 90 días: 1 lectura por hora y estación (~420k filas, lineal).
   - Otras tablas (`estaciones`, `consolas`, `auth`, etc.): completas.
 - Tamaño: < 450 MB (limite del bundle de Vercel).
