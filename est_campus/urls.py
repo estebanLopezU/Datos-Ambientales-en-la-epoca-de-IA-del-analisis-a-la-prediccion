@@ -4,13 +4,19 @@ from django.conf import settings
 from django.contrib import admin
 from django.urls import path
 
-from estaciones import views
+from estaciones import comparar, views
 from estaciones import views_ambient
 from estaciones.api import ambient_gestion, ambient_vistas, endpoints
 
 urlpatterns = [
     # Dashboard
     path('', views.dashboard, name='dashboard'),
+
+    # Comparador de periodos
+    path('comparar/', comparar.pagina, name='comparar'),
+    path('api/v1/comparar/', comparar.api_comparar, name='api_comparar'),
+    path('api/v1/comparar/parecidos/', comparar.api_parecidos,
+         name='api_parecidos'),
 
     # Panel Ambient (modulo aislado, estacion 99)
     path('ambient/', views_ambient.ambient, name='ambient'),

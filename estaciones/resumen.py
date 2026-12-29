@@ -9,13 +9,13 @@ borran lecturas a mano:  python manage.py actualizar_resumenes --rehacer
 """
 from datetime import date, timedelta
 
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import CharField, Count, Max, Min, Sum
 from django.db.models.expressions import RawSQL
 from django.utils import timezone
 
 from .calidad import es_sospechoso
-from .models import Lectura, ResumenDiario
+from .models import Lectura, ResumenDiario, ResumenHora
 
 # prefijo del resumen -> variable de Lectura
 VARIABLES = {
@@ -69,6 +69,59 @@ def actualizar(estacion, rehacer=False):
             filas, batch_size=500, update_conflicts=True,
             unique_fields=["estacion", "dia"], update_fields=CAMPOS)
     return len(filas)
+
+
+def actualizar_horas(estacion, rehacer=False):
+    """
+    Lo mismo que actualizar(), por hora. Devuelve cuantas horas.
+
+    Son ~425.000 filas para 24 anios: las calcula SQLite sin pasar por Python.
+    """
+    guardadas = ResumenHora.objects.filter(estacion=estacion)
+    hecho = 0 if rehacer else (
+        guardadas.aggregate(m=Max("hasta_id"))["m"] or 0)
+    lecturas = Lectura.objects.filter(estacion=estacion)
+    ultimo = lecturas.aggregate(m=Max("id"))["m"] or 0
+    if ultimo <= hecho and not rehacer:
+        return 0
+    limites = lecturas.filter(id__gt=hecho).aggregate(
+        a=Min("timestamp"), b=Max("timestamp"))
+
+    calculos = {}
+    for pre, var in VARIABLES.items():
+        calculos[f"{pre}_sum"] = f"SUM({var})"
+        calculos[f"{pre}_n"] = f"COUNT({var})"
+    for campo in ("t_min", "t_max", "h_min", "h_max", "p_min", "p_max",
+                  "v_max", "r_max"):
+        calculos[campo] = f"{campo[2:].upper()}({VARIABLES[campo[0]]})"
+    tabla = ResumenHora._meta.db_table
+    with transaction.atomic():
+        if rehacer:
+            guardadas.delete()
+        if not ultimo:
+            return 0
+        inicio = timezone.localtime(limites["a"]).replace(
+            minute=0, second=0, microsecond=0)
+        fin = timezone.localtime(limites["b"]).replace(
+            minute=0, second=0, microsecond=0) + timedelta(hours=1)
+        desfase = f"{int(inicio.utcoffset().total_seconds() // 3600):+d} hours"
+        fecha = connection.ops.adapt_datetimefield_value
+        with connection.cursor() as c:
+            c.execute(
+                f"INSERT INTO {tabla} (estacion_id, dia, hora, hasta_id,"
+                f" {', '.join(calculos)})"
+                f" SELECT estacion_id, strftime('%%Y-%%m-%%d', timestamp, %s),"
+                f" CAST(strftime('%%H', timestamp, %s) AS INTEGER), %s,"
+                f" {', '.join(calculos.values())}"
+                f" FROM {Lectura._meta.db_table}"
+                f" WHERE estacion_id = %s AND timestamp >= %s AND timestamp < %s"
+                f" GROUP BY 1, 2, 3"
+                f" ON CONFLICT (estacion_id, dia, hora) DO UPDATE SET"
+                f" hasta_id = excluded.hasta_id, "
+                + ", ".join(f"{k} = excluded.{k}" for k in calculos),
+                [desfase, desfase, ultimo, estacion.codigo, fecha(inicio),
+                 fecha(fin)])
+            return c.rowcount
 
 
 def dias(estacion, desde=None, hasta=None):

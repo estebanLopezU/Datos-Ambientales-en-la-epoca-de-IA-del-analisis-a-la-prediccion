@@ -1,0 +1,99 @@
+{% load static %}<!DOCTYPE html>
+<html lang="es">
+<head>
+{% include "_cabeza.html" %}
+<title>Comparar · Estaciones UNAL Manizales</title>
+<link rel="stylesheet" href="{% static 'css/comparar.css' %}?v={{ version_estaticos }}">
+</head>
+<body>
+<div class="app">
+  {% include "_menu.html" with seccion="comparar" %}
+  <main class="principal">
+  <div class="contenedor">
+  <header class="franja">
+    <h1>Comparar periodos</h1>
+    <div class="franja-fin">{% include "_boton_tema.html" %}</div>
+  </header>
+  {% include "_publicacion.html" %}
+  {% if not estaciones %}
+  <div class="panel">Todavía no hay datos resumidos. Ejecuta <code>python manage.py actualizar_resumenes</code>.</div>
+  {% else %}
+  <section class="panel" aria-labelledby="t-elegir">
+    <div class="panel-cab">
+      <h2 id="t-elegir">Qué quieres comparar</h2>
+      <div id="unidades" class="selector" role="group" aria-label="Tipo de periodo">
+        <button type="button" data-unidad="momento">Hora exacta</button>
+        <button type="button" data-unidad="dia">Días</button>
+        <button type="button" data-unidad="semana">Semanas</button>
+        <button type="button" data-unidad="mes">Meses</button>
+        <button type="button" data-unidad="anio">Años</button>
+        <button type="button" data-unidad="rango">Fechas libres</button>
+      </div>
+    </div>
+    <ol id="periodos" class="periodos"></ol>
+    <div class="agregar">
+      <button type="button" class="boton" id="agregar">Agregar otro</button>
+      <button type="button" class="boton" id="anterior">El mismo, un año antes</button>
+      <button type="button" class="boton" id="cinco">Los 5 años anteriores</button>
+      <button type="button" class="boton" id="otra">La otra estación</button>
+    </div>
+    <div class="horario" id="horario">
+      <label for="hora-a">Solo entre las</label>
+      <select id="hora-a">{% for h in horas %}<option value="{{ h }}">{{ h|stringformat:"02d" }}:00</option>{% endfor %}</select>
+      <label for="hora-b">y las</label>
+      <select id="hora-b">{% for h in horas %}<option value="{{ forloop.counter }}"{% if forloop.last %} selected{% endif %}>{{ forloop.counter|stringformat:"02d" }}:00</option>{% endfor %}</select>
+      <button type="button" class="boton" data-horario="0-24">Todo el día</button>
+      <button type="button" class="boton" data-horario="6-18">De día</button>
+      <button type="button" class="boton" data-horario="18-6">De noche</button>
+    </div>
+    <p id="error" class="error" role="alert"></p>
+  </section>
+
+  <div id="resultado" hidden>
+  <section class="panel" aria-labelledby="t-grafica">
+    <div class="panel-cab">
+      <h2 id="t-grafica"></h2>
+      <div id="variables" class="selector" role="group" aria-label="Variable"></div>
+    </div>
+    <p id="frase" class="frase" aria-live="polite"></p>
+    <ul id="leyenda" class="leyenda"></ul>
+    <div class="lienzo-caja">
+      <canvas id="grafica" tabindex="0" role="img" aria-label="Gráfica comparativa. Usa las flechas para leer cada punto; los números están en la tabla."></canvas>
+      <div id="guia" hidden></div><div id="globo" hidden></div>
+    </div>
+    <p id="nota-grafica" class="nota"></p>
+    <div class="tabla-marco"><table id="tabla"></table></div>
+    <div id="avisos"></div>
+    <div class="acciones-fin">
+      <button type="button" class="boton" id="csv">Descargar CSV</button>
+      <button type="button" class="boton" id="enlace">Copiar enlace</button>
+    </div>
+  </section>
+
+  <section class="panel" id="comun" aria-labelledby="t-comun" hidden>
+    <div class="panel-cab"><h2 id="t-comun">En qué se parecen</h2></div>
+    <div id="comun-cuerpo" class="comun"></div>
+  </section>
+
+  <section class="panel" id="buscar" aria-labelledby="t-buscar">
+    <div class="panel-cab">
+      <h2 id="t-buscar"></h2>
+      <div class="buscar-fin">
+        <label for="donde">Buscar en</label>
+        <select id="donde"><option value="misma">La misma estación</option><option value="otra">La otra estación</option><option value="ambas">Las dos</option></select>
+        <button type="button" class="boton principal-boton" id="btn-buscar">Buscar parecidos</button>
+      </div>
+    </div>
+    <p class="nota" id="nota-buscar">Revisa toda la historia y encuentra los más parecidos en temperatura, humedad, viento, radiación y lluvia. La presión no cuenta: depende de cada estación.</p>
+    <div id="parecidos" aria-live="polite"></div>
+  </section>
+  </div>
+  {% endif %}
+  </div>
+  </main>
+</div>
+{{ estaciones|json_script:"estaciones" }}
+<script src="{% static 'js/tema.js' %}?v={{ version_estaticos }}"></script>
+{% if estaciones %}<script src="{% static 'js/comparar.js' %}?v={{ version_estaticos }}"></script>{% endif %}
+</body>
+</html>
