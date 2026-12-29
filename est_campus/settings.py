@@ -56,8 +56,8 @@ EN_VERCEL = bool(os.environ.get('VERCEL'))
 EN_TUNEL = os.environ.get('ESTCAMPUS_TUNEL') == '1'
 SOLO_LECTURA = EN_VERCEL or EN_TUNEL
 DEBUG = not SOLO_LECTURA
-# Con compartir_en_vivo.ps1 -Chat, quien tenga el enlace puede preguntarle a la
-# IA. Lo unico que se puede escribir entonces es el chat (estaciones/apps.py).
+# Con ESTCAMPUS_CHAT=1 (servidor de la universidad, o compartir_en_vivo.ps1
+# -Chat) cualquiera que abra la pagina puede preguntarle a la IA, sin cuenta. Lo unico que se puede escribir entonces es el chat (estaciones/apps.py).
 CHAT_ABIERTO = EN_TUNEL and os.environ.get('ESTCAMPUS_CHAT') == '1'
 
 # En desarrollo solo se acepta localhost. Para el demo en red local se puede
@@ -207,7 +207,11 @@ if EN_VERCEL:
     # Formularios (admin/login) del demo publico.
     CSRF_TRUSTED_ORIGINS = ['https://*.vercel.app']
 if EN_TUNEL:
-    CSRF_TRUSTED_ORIGINS = ['https://*.trycloudflare.com']
+    # El enlace temporal y la direccion propia del servidor (ALLOWED_HOSTS): el
+    # HTTPS lo pone el servidor web de delante y aqui llega como http.
+    CSRF_TRUSTED_ORIGINS = ['https://*.trycloudflare.com'] + [
+        f"https://{'*' if h.strip().startswith('.') else ''}{h.strip()}"
+        for h in _extra.split(',') if h.strip()]
     CSRF_COOKIE_SECURE = SESSION_COOKIE_SECURE = True
 
 
