@@ -1,0 +1,69 @@
+{% load static %}<!DOCTYPE html>
+<html lang="es">
+<head>
+{% include "_cabeza.html" %}
+<title>Predictor IA · Estaciones UNAL Manizales</title>
+<link rel="stylesheet" href="{% static 'css/predictor.css' %}?v={{ version_estaticos }}">
+</head>
+<body>
+<div class="app">
+  {% include "_menu.html" with seccion="predictor" %}
+  <main class="principal">
+  <div class="contenedor">
+  <header class="franja">
+    <h1>Predictor IA</h1>
+    <div class="franja-fin">{% include "_boton_tema.html" %}</div>
+  </header>
+  {% csrf_token %}
+  <section class="panel" aria-labelledby="t-que">
+    <div class="panel-cab">
+      <h2 id="t-que">Qué quieres predecir</h2>
+      <div id="tipos" class="selector" role="group" aria-label="Tipo de predicción">
+        <button type="button" data-tipo="anios">Años</button>
+        <button type="button" data-tipo="comparar">Comparativas</button>
+        <button type="button" data-tipo="consolas">Consolas</button>
+      </div>
+    </div>
+    <div id="controles" class="controles"></div>
+    <p id="error" class="error" role="alert"></p>
+  </section>
+
+  <div id="resultado" hidden>
+    <div id="fichas" class="fichas"></div>
+    <section class="panel" aria-labelledby="t-grafica">
+      <div class="panel-cab">
+        <h2 id="t-grafica"></h2>
+        <div id="variables" class="selector" role="group" aria-label="Variable"></div>
+      </div>
+      <p id="frase" class="frase" aria-live="polite"></p>
+      <ul id="leyenda" class="leyenda"></ul>
+      <div class="lienzo-caja">
+        <canvas id="grafica" tabindex="0" role="img" aria-label="Gráfica de la predicción. Usa las flechas para leer cada punto; los números están en la tabla."></canvas>
+        <div id="guia" hidden></div><div id="globo" hidden></div>
+      </div>
+      <p id="nota" class="nota"></p>
+      <div class="tabla-marco"><table id="tabla"></table></div>
+    </section>
+    <section class="panel" id="extra" hidden></section>
+
+    <section class="panel" aria-labelledby="t-ia">
+      <div class="panel-cab">
+        <h2 id="t-ia">Qué dice la IA</h2>
+        <button type="button" class="boton principal-boton" id="pedir-ia">Explicar con IA</button>
+      </div>
+      <div id="ia" aria-live="polite"></div>
+      <details id="envio">
+        <summary>Qué datos salen de este equipo</summary>
+        <p class="nota">Solo este texto: promedios y predicciones, sin nombres, lecturas, IP ni ubicación. Se exige un proveedor que no guarde ni use lo enviado.</p>
+        <pre id="envio-texto"></pre>
+      </details>
+    </section>
+  </div>
+  </div>
+  </main>
+</div>
+{{ opciones|json_script:"opciones" }}
+<script src="{% static 'js/tema.js' %}?v={{ version_estaticos }}"></script>
+<script src="{% static 'js/predictor.js' %}?v={{ version_estaticos }}"></script>
+</body>
+</html>

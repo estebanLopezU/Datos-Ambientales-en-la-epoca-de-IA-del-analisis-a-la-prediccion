@@ -104,6 +104,8 @@ def main():
         crudo += " OR (estacion_id = ? AND timestamp >= ?)"
         args_crudo += [cod, desde]
     for tabla in tablas:
+        if tabla == "estaciones_analisisia":
+            continue            # el Predictor IA no sale de este equipo
         if tabla == "estaciones_lectura":
             # a) crudo: los ultimos N dias, resolucion total
             n_crudo = dst.execute(

@@ -55,4 +55,5 @@ def reportaba_al_publicar(consola, ahora=None):
 
 def contexto(request):
     """Para las plantillas: {{ publicacion.publicado }}."""
-    return {"publicacion": actual()}
+    return {"publicacion": actual(),
+            "hay_predictor": not settings.SOLO_LECTURA}

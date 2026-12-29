@@ -262,3 +262,27 @@ class ResumenHora(models.Model):
 
     def __str__(self):
         return f"{self.estacion_id} @ {self.dia} {self.hora:02d}:00"
+
+
+class AnalisisIA(models.Model):
+    """
+    Lo que respondio la IA del Predictor. No se publica en Vercel.
+
+    enviado es exactamente el texto que salio hacia OpenRouter: sin nombres,
+    lecturas ni ubicacion.
+    """
+
+    clave = models.CharField(max_length=64, unique=True)
+    tipo = models.CharField(max_length=10)
+    enviado = models.TextField()
+    respuesta = models.JSONField()
+    cifras_dudosas = models.JSONField(default=list)
+    modelo = models.CharField(max_length=100)
+    creado = models.DateTimeField(db_index=True)
+
+    class Meta:
+        verbose_name = "analisis de IA"
+        verbose_name_plural = "analisis de IA"
+
+    def __str__(self):
+        return f"{self.tipo} {self.creado:%Y-%m-%d %H:%M}"

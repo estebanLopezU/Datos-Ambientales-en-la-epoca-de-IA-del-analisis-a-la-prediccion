@@ -12,6 +12,7 @@ server.err
 __pycache__/
 .env
 .env.local
+.env*
 .vercel/
 .playwright-mcp/
 tmp/

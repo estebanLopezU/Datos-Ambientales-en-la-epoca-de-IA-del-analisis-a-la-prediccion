@@ -5,7 +5,7 @@ from django.contrib import admin
 from django.urls import path
 
 from estaciones import comparar, excel, views
-from estaciones import views_ambient
+from estaciones import predictor_vistas, views_ambient
 from estaciones.api import ambient_gestion, ambient_vistas, endpoints
 
 urlpatterns = [
@@ -51,9 +51,16 @@ urlpatterns = [
          ambient_vistas.ambient_prediccion, name='ambient_prediccion'),
 ]
 
-# Lo que escribe datos solo existe en el servidor local, no en internet.
+# Lo que escribe datos, y el Predictor con su IA, solo existe en el servidor
+# local, no en internet.
 if not settings.SOLO_LECTURA:
     urlpatterns += [
+        path('predictor/', predictor_vistas.pagina, name='predictor'),
+        path('api/v1/predictor/ia/', predictor_vistas.api_ia,
+             name='predictor_ia'),
+        path('api/v1/predictor/<slug:tipo>/', predictor_vistas.api_predictor,
+             name='api_predictor'),
+
         path('admin/', admin.site.urls),
 
         # Endpoint de recepcion: aqui POSTean las estaciones

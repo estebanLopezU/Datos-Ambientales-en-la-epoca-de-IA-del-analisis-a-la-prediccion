@@ -366,6 +366,45 @@ otra vez. La pagina si se actualiza sola, tambien al empezar un anio nuevo.
 Usa la tabla `ResumenHora`, que se actualiza sola. La primera vez se llena con
 `python manage.py actualizar_resumenes` (~25 s; lo hace el script de arranque).
 
+## Predictor IA (`/predictor/`)
+
+Solo existe en el servidor local: ni la pagina publica ni el tunel lo muestran.
+
+- **Anios:** que esperar mes a mes de este anio y los dos siguientes.
+- **Comparativas:** una estacion frente a la otra, o un anio futuro frente a uno
+  ya medido, con la probabilidad de que una quede por encima.
+- **Consolas:** proximas 72 horas de hasta 4 consolas, alertas, y una frente a
+  otra (avisa si una parece descalibrada).
+
+**Los numeros los calcula el sistema** (`estaciones/predictor.py`): prueba varios
+metodos contra lo que de verdad paso, usa el que menos se equivoco y muestra su
+error. La lluvia mes a mes es lo mas dificil: apenas mejora el promedio de
+siempre. **La IA solo explica** (`estaciones/ia.py`); sin clave o sin cupo, los
+numeros siguen funcionando.
+
+**La clave** de OpenRouter se pone con `python manage.py clave_ia`. Queda en
+`.env.openrouter`, que ni git ni Vercel suben. Se usan modelos gratuitos y, si uno
+falla o agota su cupo, pasa solo al siguiente. Para poner otros primero, agrega
+ahi `OPENROUTER_MODELOS=modelo1,modelo2` (si son de pago, se cobran). El cupo
+gratuito es de unas 50 consultas al dia y una respuesta puede tardar de 1 a 5 minutos.
+Cada explicacion se guarda y no se vuelve a pedir si los datos no cambian.
+
+**Que sale de este equipo:** solo promedios y predicciones, con nombres como
+"Estacion A" o "Consola 1". No salen lecturas, nombres, IP ni ubicacion, y se
+exige un proveedor que no guarde ni use lo enviado. La pagina muestra el texto
+exacto. La IA solo se consulta desde el propio PC del servidor. Aparte, para las
+consolas se pide el pronostico a Open-Meteo con las coordenadas redondeadas
+(~1 km), como ya hacia el resto del sistema.
+
+**Ensayar con consolas ficticias**, sin tocar la base real:
+
+```powershell
+.\scripts\demo_consolas.ps1     # abre http://127.0.0.1:5001/predictor/
+```
+
+Repite dias reales de La Nubia y Palogrande corridos hasta hoy (una con 3 °C de
+mas y otra recien instalada) y dice cuanto se equivoco la prediccion.
+
 ## Compartir en vivo por internet (tunel)
 
 ```powershell
