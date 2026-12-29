@@ -58,6 +58,10 @@ if not settings.SOLO_LECTURA:
         path('predictor/', predictor_vistas.pagina, name='predictor'),
         path('api/v1/predictor/ia/', predictor_vistas.api_ia,
              name='predictor_ia'),
+        path('api/v1/predictor/ia/historial/', predictor_vistas.api_historial_ia,
+             name='predictor_ia_historial'),
+        path('api/v1/predictor/ia/borrar/', predictor_vistas.api_borrar_ia,
+             name='predictor_ia_borrar'),
         path('api/v1/predictor/<slug:tipo>/', predictor_vistas.api_predictor,
              name='api_predictor'),
 

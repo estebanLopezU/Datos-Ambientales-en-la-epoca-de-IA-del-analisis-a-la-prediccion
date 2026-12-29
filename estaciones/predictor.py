@@ -12,6 +12,7 @@ import calendar
 import json
 import logging
 import math
+import re
 import urllib.request
 from datetime import datetime, timedelta
 
@@ -185,6 +186,83 @@ def _base(estacion):
         datos = {v: (s.v, _probar_meses(s, v)) for v, s in series.items()}
         cache.set(clave, datos, 3600)
     return {v: (Serie(x), p) for v, (x, p) in datos.items()}
+
+
+_ANIO = re.compile(r"(?<!\d)((?:19|20)\d\d)(?!\d)")
+_MESES = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
+          "agosto", "septiembre", "octubre", "noviembre", "diciembre")
+
+
+_TEMAS = {
+    "temperatura": r"temp|calor|calient|c[aá]lid|fr[ií]|fresc|grado|tibi",
+    "precipitacion": r"lluvi|llov|lluev|precip|mojad|\bsec[oa]s?\b|sequ[ií]a|\bmm\b",
+    "humedad_relativa": r"h[uú]med",
+    "velocidad_viento": r"vient|vento|r[aá]faga",
+    "radiacion_solar": r"radiaci|solar|solead|nublad|\bsol\b",
+}
+
+
+def temas(pregunta):
+    """Variables de las que habla la pregunta (vacio: no dice)."""
+    return {v for v, p in _TEMAS.items() if re.search(p, pregunta, re.I)}
+
+
+def historia(estacion, nombre, pregunta):
+    """
+    Lo medido, en texto, para el chat: un renglon por anio completo, y los
+    meses (y dias, si nombra el mes) de los anios que diga la pregunta.
+    """
+    base = _base(estacion)
+    # Solo lo que se pregunta: con menos texto la IA contesta antes.
+    pedidas = temas(pregunta) or {"temperatura", "precipitacion"}
+    corto = [v for v in VARIABLES if v in pedidas]
+
+    def valor(var, x):
+        return f"{VARIABLES[var][0].lower()} {_r(var, x)} {VARIABLES[var][1]}"
+
+    lineas, anios = [f"\nMedido por año en {nombre} (solo años completos):"], set()
+    for var in corto:
+        anios |= {m // 12 for m in base[var][0].v}
+    for a in sorted(anios):
+        t = []
+        for var in corto:
+            v = [base[var][0].v.get(a * 12 + m) for m in range(12)]
+            if None not in v:
+                t.append(valor(var, _juntar_anio(var, v)))
+        if t:
+            lineas.append(f"{a}: " + ", ".join(t))
+    texto = pregunta.lower().replace("setiembre", "septiembre")
+    meses = [i for i, m in enumerate(_MESES)
+             if re.search(rf"(?<!\w){m}(?!\w)", texto)][:2]
+    for a in sorted({int(x) for x in _ANIO.findall(texto)} & anios)[:3]:
+        lineas.append(f"\nMedido por mes en {nombre}, {a}:")
+        for m in range(12):
+            t = [valor(var, base[var][0].v[a * 12 + m]) for var in corto
+                 if a * 12 + m in base[var][0].v]
+            lineas.append(f"{MESES_ES[m]}: " + (", ".join(t) or "sin datos"))
+        if any(a * 12 + m not in base["precipitacion"][0].v for m in range(12)) \
+                and "precipitacion" in corto:
+            lineas.append("El total de lluvia del año no se puede dar: faltan "
+                          "meses.")
+        for m in meses:
+            filas = [f for f in resumen.dias(
+                estacion, datetime(a, m + 1, 1).date(),
+                datetime(a, m + 1, calendar.monthrange(a, m + 1)[1]).date())
+                if (f["dia"].year, f["dia"].month) == (a, m + 1)]
+            if filas:
+                lineas.append(f"\nMedido por día en {nombre}, {_MESES[m]} de {a}:")
+            for g in resumen.agrupar(filas, "dia", estacion.codigo):
+                if g.get("t_avg") is None and g.get("lluvia") is None:
+                    continue
+                t = [f"{n} {_r(v, g[c])} {VARIABLES[v][1]}" for n, c, v in (
+                    ("promedio", "t_avg", "temperatura"),
+                    ("mínima", "t_min", "temperatura"),
+                    ("máxima", "t_max", "temperatura"),
+                    ("lluvia", "lluvia", "precipitacion"))
+                    if v in corto and g.get(c) is not None]
+                if t:
+                    lineas.append(f"{int(g['cubo'][-2:])}: " + ", ".join(t))
+    return "\n".join(lineas)
 
 
 def anios_posibles(estacion):

@@ -118,12 +118,10 @@ async function cargar() {
   if (error) return;
   datos = { ...j, tipo }; elegido = null;
   history.replaceState(null, '', `?tipo=${tipo}&${q}`);
-  $('envio-texto').textContent = j.envio;
   pintarVariables();
   pintar();
   pintarFichas();
   pintarExtra();
-  pintarIA(j.analisis);
 }
 
 function hayVariable(v) {
@@ -305,57 +303,166 @@ function pintarExtra() {
   }));
 }
 
-// ---------- IA ----------
-let pidiendo = 0;
-function pintarIA(a) {
-  pidiendo = 0;
-  const b = $('pedir-ia'), caja = $('ia');
-  b.disabled = !OP.ia || !OP.clave;
-  b.textContent = a ? 'Volver a preguntar' : 'Explicar con IA';
-  if (!a) {
-    caja.replaceChildren(nodo('p', 'nota', !OP.ia ? 'La IA solo se consulta desde el PC del servidor. Los números de arriba no la necesitan.'
-      : !OP.clave ? 'Falta la clave de OpenRouter. En este PC ejecuta: python manage.py clave_ia'
-      : 'La IA lee la predicción de arriba y explica qué podría pasar. Los números los calcula el sistema, no la IA.'));
-    return;
-  }
-  const r = a.respuesta, h = (t) => nodo('h3', '', t);
-  caja.replaceChildren(...[
-    nodo('p', 'resumen', r.resumen),
-    r.escenarios.length ? h('Qué podría pasar') : null,
-    r.escenarios.length ? nodo('ul', 'escenarios', ...r.escenarios.map((e) => nodo('li', '', nodo('b', '', e.cuando), nodo('span', '', e.que),
-      nodo('span', 'nivel', `Probabilidad ${e.probabilidad}`)))) : null,
-    r.comparacion ? h('Comparación') : null, r.comparacion ? nodo('p', '', r.comparacion) : null,
-    r.recomendaciones.length ? h('Recomendaciones') : null,
-    r.recomendaciones.length ? nodo('ul', 'consejos', ...r.recomendaciones.map((t) => nodo('li', '', t))) : null,
-    h(`Confianza ${r.confianza}`), r.por_que ? nodo('p', '', r.por_que) : null,
-    a.cifras_dudosas.length ? nodo('p', 'aviso', `Ojo: la IA mencionó cifras que no están en los datos (${a.cifras_dudosas.join('; ')}). Guíate por la tabla.`) : null,
-    nodo('p', 'nota pie', `Escrito por ${a.modelo} el ${new Date(a.creado).toLocaleString('es-CO', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Bogota' })}. Puede equivocarse: los números válidos son los de la tabla.`),
-  ].filter(Boolean));
+// ---------- Chat con la IA ----------
+const API_IA = '/api/v1/predictor/ia/';
+const SUGIERE = {
+  anios: ['Explícame esta predicción', '¿Qué meses serán los más lluviosos?', '¿Será más caliente de lo normal?'],
+  comparar: ['Explícame esta comparación', '¿En qué meses se diferencian más?', '¿Qué tan seguro es esto?'],
+  consolas: ['¿Qué podría pasar en las próximas horas?', '¿Cuándo es más probable que llueva?', '¿Alguna consola parece fallar?'],
+};
+let charla = null, corte = null;      // id de la conversacion; pregunta en curso
+
+const enviarJson = (ruta, x, extra) => fetch(ruta, {
+  method: 'POST', body: JSON.stringify(x), ...extra,
+  headers: { 'Content-Type': 'application/json', 'X-CSRFToken': document.querySelector('[name=csrfmiddlewaretoken]').value },
+});
+const fecha = (t) => new Date(t).toLocaleString('es-CO', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Bogota' });
+
+function alFinal() { const c = $('mensajes'); c.scrollTop = c.scrollHeight; }
+function globoIA(m) {
+  return nodo('div', 'suya', nodo('div', 'texto', m.respuesta),
+    m.cifras_dudosas.length ? nodo('p', 'aviso', `Revisa estas cifras, no están tal cual en los datos: ${m.cifras_dudosas.join('; ')}.`) : null,
+    nodo('details', '', nodo('summary', '', `${m.modelo.split('/').pop().replace(':free', '')} · ${fecha(m.creado)} · ver lo que se envió`),
+      nodo('p', '', 'Esto es todo lo que salió de este equipo, sin nombres, IP ni ubicación:'), nodo('pre', '', m.enviado)));
+}
+function pintarSugerencias() {
+  $('sugerencias').replaceChildren(...(!OP.ia || !OP.clave || corte ? [] : SUGIERE[tipo].map((t) => {
+    const b = nodo('button', 'boton', t);
+    b.type = 'button';
+    b.addEventListener('click', () => preguntar(t));
+    return b;
+  })));
+}
+async function pintarHistorial() {
+  let j;
+  try { j = await (await fetch(API_IA + 'historial/')).json(); } catch (e) { return; }
+  if (!j.ok) return;
+  $('historial').replaceChildren(...(j.conversaciones.length ? j.conversaciones.map((c) => {
+    const abre = nodo('button', 'abrir', nodo('span', '', c.titulo), nodo('small', '', fecha(c.actualizado)));
+    abre.type = 'button'; abre.title = c.titulo;
+    abre.addEventListener('click', () => abrirCharla(c.id));
+    const borra = nodo('button', 'borrar', '✕');
+    borra.type = 'button';
+    borra.setAttribute('aria-label', `Borrar: ${c.titulo}`);
+    // Dos toques para borrar, sin ventanas.
+    borra.addEventListener('click', async () => {
+      if (!borra.classList.contains('seguro')) {
+        borra.classList.add('seguro'); borra.textContent = '¿Borrar?';
+        setTimeout(() => { borra.classList.remove('seguro'); borra.textContent = '✕'; }, 4000);
+        return;
+      }
+      await enviarJson(API_IA + 'borrar/', { id: c.id }).catch(() => {});
+      if (charla === c.id) nuevaCharla();
+      pintarHistorial();
+    });
+    return nodo('li', c.id === charla ? 'activa' : '', abre, borra);
+  }) : [nodo('li', 'nota', 'Aquí quedan tus conversaciones.')]));
+}
+function nuevaCharla() {
+  if (corte) corte.abort();
+  corte = null; charla = null;
+  $('mensajes').replaceChildren();
+  $('enviar').disabled = false;
+  pintarSugerencias();
+}
+async function abrirCharla(id) {
+  nuevaCharla();
+  let j;
+  try { j = await (await fetch(`${API_IA}historial/?id=${id}`)).json(); } catch (e) { return; }
+  if (!j.ok) { pintarHistorial(); return; }
+  charla = id;
+  $('mensajes').replaceChildren(...j.mensajes.flatMap((m) => [nodo('div', 'mia', m.pregunta), globoIA(m)]));
+  alFinal();
+  pintarHistorial();
+  // Vuelve a la prediccion de la que se hablaba.
+  const u = j.mensajes[j.mensajes.length - 1];
+  if (!u || !(u.tipo in pide) || !Object.keys(u.consulta).length) return;
+  if (u.tipo === 'consolas') {
+    const c = u.consulta.consolas.filter((x) => OP.consolas.some((k) => k.id === x));
+    if (!c.length) return;
+    pide.consolas.consolas = c;
+  } else Object.assign(pide[u.tipo], u.consulta);
+  tipo = u.tipo;
+  if (OP.estaciones.length) revisar();
+  empezar();
 }
 
-$('pedir-ia').addEventListener('click', async () => {
-  const mio = turno, b = $('pedir-ia'), caja = $('ia'), antes = datos.analisis;
-  const esto = ++pidiendo, t0 = Date.now();
-  b.disabled = true;
-  const espera = nodo('p', 'nota');
-  const decir = () => { espera.textContent = `Preguntando a la IA… ${Math.round((Date.now() - t0) / 1000)} s. Los modelos gratuitos pueden tardar hasta 5 minutos; si te vas, la respuesta queda guardada.`; };
-  decir(); caja.replaceChildren(espera);
+async function preguntar(texto) {
+  texto = texto.trim();
+  if (!texto || corte) return;
+  const mia = corte = new AbortController(), t0 = Date.now();
+  const caja = nodo('div', 'texto'), globo = nodo('div', 'suya', caja), pregunta = nodo('div', 'mia', texto);
+  $('mensajes').append(pregunta, globo);
+  $('pregunta').value = ''; crecer();
+  $('enviar').disabled = true;
+  pintarSugerencias();
+  let llego = false, fin = null, error = '';
+  const decir = () => {
+    const s = Math.round((Date.now() - t0) / 1000);
+    if (!llego) caja.textContent = s < 6 ? 'Pensando…' : `Los modelos rápidos están llenos; sigo intentando… ${s} s`;
+  };
+  decir(); alFinal();
   const reloj = setInterval(decir, 1000);
-  let j;
   try {
-    const r = await fetch('/api/v1/predictor/ia/', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': document.querySelector('[name=csrfmiddlewaretoken]').value },
-      body: JSON.stringify({ tipo: datos.tipo, datos: pide[datos.tipo], rehacer: !!antes }),
-    });
-    j = await r.json();
-  } catch (e) { j = { ok: false, error: 'El servidor no respondió. Intenta otra vez.' }; }
+    const r = await enviarJson(API_IA, { tipo, datos: pide[tipo], pregunta: texto, conversacion: charla }, { signal: mia.signal });
+    if (!(r.headers.get('Content-Type') || '').includes('ndjson')) {
+      error = (await r.json()).error;
+    } else {
+      const lector = r.body.getReader(), dec = new TextDecoder();
+      let resto = '';
+      for (;;) {
+        const { done, value } = await lector.read();
+        if (done) break;
+        const lineas = (resto + dec.decode(value, { stream: true })).split('\n');
+        resto = lineas.pop();
+        for (const l of lineas) {
+          const j = JSON.parse(l);
+          if (j.texto) {
+            const c = $('mensajes'), abajo = c.scrollHeight - c.scrollTop - c.clientHeight < 60;
+            llego = true; caja.textContent = j.texto;
+            if (abajo) alFinal();
+          }
+          if (j.error) error = j.error;
+          if (j.fin) fin = j;
+        }
+      }
+      if (!fin && !error) error = 'La respuesta se cortó. Intenta otra vez.';
+    }
+  } catch (e) { error = 'El servidor no respondió. Intenta otra vez.'; }
   clearInterval(reloj);
-  if (mio !== turno || esto !== pidiendo) return;      // ya se cambio de prediccion
-  if (j.ok) datos.analisis = j.analisis;
-  pintarIA(datos.analisis);
-  if (!j.ok) caja.prepend(nodo('p', 'aviso', j.error));
+  if (corte !== mia) return;            // se abrio otra conversacion
+  corte = null;
+  $('enviar').disabled = false;
+  if (fin) {
+    charla = fin.conversacion;
+    globo.replaceWith(globoIA(fin.fin));
+    pintarHistorial();
+  } else {
+    globo.replaceChildren(nodo('p', '', error));
+    if (!$('pregunta').value) { $('pregunta').value = texto; crecer(); }
+  }
+  pintarSugerencias();
+  alFinal();
+}
+
+function crecer() {
+  const p = $('pregunta');
+  p.style.height = 'auto';
+  p.style.height = Math.min(160, p.scrollHeight + 2) + 'px';
+}
+$('pregunta').maxLength = OP.max_pregunta;
+$('pregunta').addEventListener('input', crecer);
+$('pregunta').addEventListener('keydown', (ev) => {
+  if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); preguntar($('pregunta').value); }
 });
+$('form-ia').addEventListener('submit', (ev) => { ev.preventDefault(); preguntar($('pregunta').value); });
+$('nueva').addEventListener('click', () => { nuevaCharla(); pintarHistorial(); $('pregunta').focus(); });
+if (!OP.ia || !OP.clave) {
+  document.querySelector('.chat-marco').replaceChildren(nodo('p', 'nota', OP.ia
+    ? 'Falta la clave de OpenRouter. En este PC ejecuta: python manage.py clave_ia'
+    : 'La IA solo se consulta desde el PC del servidor. Los números de arriba no la necesitan.'));
+  $('nueva').hidden = true;
+} else pintarHistorial();
 
 // ---------- Grafica ----------
 function dibujar() {
@@ -469,6 +576,7 @@ document.querySelectorAll('#tipos button').forEach((b) => b.addEventListener('cl
 }));
 function empezar() {
   $('error').textContent = '';
+  if ($('sugerencias')) pintarSugerencias();
   const falta = tipo === 'consolas' ? !OP.consolas.length : !OP.estaciones.length;
   if (falta) {
     turno++;
