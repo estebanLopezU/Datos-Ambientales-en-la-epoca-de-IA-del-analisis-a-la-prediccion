@@ -58,6 +58,7 @@ select, input[type="date"], input[type="time"] {
 #mensajes { display: flex; flex-direction: column; gap: 12px; max-height: 520px; overflow-y: auto; }
 #mensajes:empty { display: none; }
 .mia { align-self: flex-end; max-width: min(85%, 60ch); background: var(--primario); color: var(--sobre-primario); border-radius: 16px 16px 4px 16px; padding: 10px 14px; overflow-wrap: anywhere; }
+.ocultado { align-self: flex-end; color: var(--bien); font-size: .84rem; margin-top: -6px; }
 .suya { align-self: flex-start; max-width: min(95%, 75ch); background: var(--alto); border-radius: 16px 16px 16px 4px; padding: 12px 16px; overflow-wrap: anywhere; }
 .suya .texto { white-space: pre-wrap; }
 .suya .aviso { margin-top: 10px; }
@@ -71,6 +72,9 @@ select, input[type="date"], input[type="time"] {
   border: 1px solid var(--borde-claro); border-radius: 12px; background: var(--panel); color: var(--texto);
 }
 #enviar { min-height: 44px; }
+.permiso { display: flex; gap: 10px; align-items: flex-start; font-size: .88rem; color: var(--texto-suave); cursor: pointer; max-width: 80ch; }
+.permiso[hidden] { display: none; }
+.permiso input { margin-top: 3px; flex: none; }
 .chat-marco h3 { font-size: 1rem; margin-bottom: 8px; }
 #historial { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; max-height: 480px; overflow-y: auto; }
 #historial li { display: flex; min-width: 0; border-radius: 10px; }

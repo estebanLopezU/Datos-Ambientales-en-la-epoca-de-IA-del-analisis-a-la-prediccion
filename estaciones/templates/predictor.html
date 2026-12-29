@@ -60,7 +60,11 @@
           <textarea id="pregunta" rows="1" aria-label="Tu pregunta" placeholder="Escribe tu pregunta…"></textarea>
           <button class="boton principal-boton" id="enviar">Enviar</button>
         </form>
-        <p class="nota">Responde sobre la predicción que tienes en pantalla y el historial. Puede equivocarse: los números válidos son los de la página.</p>
+        <label class="permiso" id="permiso" hidden>
+          <input type="checkbox" id="nvidia">
+          <span>Usar también NVIDIA cuando los demás estén llenos. Contesta en segundos, pero <b>puede usar lo enviado para mejorar sus modelos</b>. Le llegan los mismos promedios, sin nombres, IP ni ubicación.</span>
+        </label>
+        <p class="nota">Tus preguntas y las respuestas se guardan solo en este equipo. Antes de consultar a la IA se quitan nombres, correos, teléfonos, direcciones, claves, IP y ubicación. Puede equivocarse: los números válidos son los de la página.</p>
       </div>
       <aside aria-labelledby="t-hist">
         <h3 id="t-hist">Historial</h3>

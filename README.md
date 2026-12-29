@@ -391,15 +391,32 @@ borrarlo (se conservan las ultimas 200 conversaciones, solo en este PC).
 `.env.openrouter`, que ni git ni Vercel suben. Se usan modelos gratuitos (unas 50
 preguntas al dia). Los rapidos contestan en 1 o 2 segundos pero suelen estar llenos;
 entonces empieza a pensar uno mas lento (20 a 60 segundos) mientras se insiste con
-los rapidos, y contesta el primero que pueda. Para tener siempre uno rapido hay que
-poner saldo en OpenRouter y agregar a ese archivo
-`OPENROUTER_MODELOS=google/gemma-4-31b-it` (de pago: se cobra por pregunta).
+los rapidos, y contesta el primero que pueda. **Nunca se usan modelos de pago.** Para
+probar primero otros gratuitos, agrega a ese archivo
+`OPENROUTER_MODELOS=modelo1:free,modelo2:free`.
 
-**Que sale de este equipo:** la pregunta y solo los promedios y predicciones que
-necesita, con nombres como "Estacion A" o "Consola 1". No salen lecturas crudas,
-nombres, IP ni ubicacion (si se escriben en la pregunta, se cambian antes de
-enviarla), y se exige un proveedor que no guarde ni use lo enviado. Cada respuesta
-muestra el texto exacto. La IA solo se consulta desde el propio PC del servidor.
+**NVIDIA (opcional, apagada):** contesta en segundos cuando los demas estan llenos,
+pero los [terminos de su clave gratuita](https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf)
+le permiten usar lo enviado para mejorar sus modelos (punto 3.3) y son solo para
+pruebas, no para un servicio definitivo (1.2). Por eso solo se usa en las preguntas
+en que se marca la casilla del chat. La clave se pone con
+`python manage.py clave_ia --nvidia`; sin ella la casilla no aparece.
+
+**Proteccion de datos** (`estaciones/privacidad.py`). Las preguntas y respuestas se
+guardan solo en la base de este equipo. Para contestar, la IA tiene que recibir algo,
+pero antes de salir:
+
+- los nombres de estaciones y consolas se cambian por "Estacion A" o "Consola 1", y
+  se vuelven a poner aqui al llegar la respuesta;
+- de la pregunta se quitan nombres de personas, correos, telefonos, documentos,
+  direcciones, claves, IP, enlaces y lugares, y el chat avisa que se oculto;
+- solo van los promedios y predicciones que hacen falta, nunca lecturas crudas;
+- un control final revisa todo el texto y, si quedara algo privado, no envia nada;
+- a OpenRouter se le exige ademas un proveedor que no guarde ni use lo enviado.
+
+Cada respuesta muestra el texto exacto que salio. Limite: un nombre poco comun, en
+minuscula y sin nada que lo anuncie ("dile a yurleidy") no se distingue de otra
+palabra. La IA solo se consulta desde el propio PC del servidor.
 Aparte, para las consolas se pide el pronostico a Open-Meteo con las coordenadas
 redondeadas (~1 km), como ya hacia el resto del sistema.
 
