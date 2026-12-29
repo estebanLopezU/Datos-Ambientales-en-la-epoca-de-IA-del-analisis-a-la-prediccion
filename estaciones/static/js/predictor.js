@@ -74,7 +74,7 @@ function pintarControles() {
         q.consolas = nuevas; cargar();
       });
       return nodo('label', 'casilla', i, c.nombre);
-    }), OP.consolas.length > 1 ? nodo('span', 'nota', 'Marca varias para compararlas.') : null);
+    }), ...(OP.consolas.length > 1 ? [nodo('span', 'nota', 'Marca varias para compararlas.')] : []));
     return;
   }
   const e = deEstacion(q.estacion);
@@ -276,7 +276,7 @@ function pintarFichas() {
       nodo('b', '', `${num(d.min, 0)}° a ${num(d.max, 0)}°`),
       nodo('span', '', d.prob == null ? '' : `lluvia ${d.prob} %`)))));
     if (!c.fresca) {
-      f.append(nodo('p', '', `No envía datos desde el ${new Date(c.ultima).toLocaleString('es-CO', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Bogota' })}. ` +
+      f.append(nodo('p', '', `No envía datos desde el ${new Date(c.ultima).toLocaleString('es-CO', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Bogota' }).replace(/\.$/, '')}. ` +
         'Se usa Open-Meteo, corregido con lo que ella midió.'));
     }
     if (c.poca_historia) f.append(nodo('p', '', `Solo tiene ${c.dias_datos} ${c.dias_datos === 1 ? 'día' : 'días'} de datos: tómalo con cuidado.`));
