@@ -5,8 +5,12 @@ no se publica en Vercel ni sale por el tunel.
 """
 import hashlib
 import json
+import re
+import time
+from functools import wraps
 
-from django.http import JsonResponse
+from django.core.cache import cache
+from django.http import JsonResponse, StreamingHttpResponse
 from django.shortcuts import render
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
@@ -16,11 +20,12 @@ from .api.ambient_gestion import puede_gestionar
 from .api.ambient_vistas import lugar_consola
 from .comparar import Invalido
 from .estaticos import version_estaticos
-from .models import AnalisisIA, ConsolaAmbient, Estacion
+from .models import ConsolaAmbient, ConversacionIA, Estacion, MensajeIA
 from .views import ESTACIONES_PRINCIPALES
 
 MAX_CONSOLAS = 4
-GUARDADOS = 200             # analisis que se conservan
+GUARDADAS = 200             # conversaciones que se conservan
+MAX_PREGUNTA = 500
 
 
 def _estacion(texto):
@@ -200,18 +205,6 @@ def _consolas(q):
 TIPOS = {"anios": _anios, "comparar": _comparar, "consolas": _consolas}
 
 
-def _clave(tipo, texto, nombres):
-    # Mismos datos, misma respuesta: no se gasta cupo dos veces.
-    bruto = json.dumps([tipo, texto, nombres], ensure_ascii=False)
-    return hashlib.sha256(bruto.encode()).hexdigest()
-
-
-def _guardado(a):
-    return a and {"respuesta": a.respuesta, "modelo": a.modelo,
-                  "cifras_dudosas": a.cifras_dudosas, "enviado": a.enviado,
-                  "creado": timezone.localtime(a.creado).isoformat()}
-
-
 def _error(texto, codigo=400):
     return JsonResponse({"ok": False, "error": texto}, status=codigo)
 
@@ -222,51 +215,197 @@ def api_predictor(request, tipo):
     if tipo not in TIPOS:
         return _error("No existe.", 404)
     try:
-        datos, texto, nombres = TIPOS[tipo](request.GET)
+        datos, _, _ = TIPOS[tipo](request.GET)
     except Invalido as exc:
         return _error(str(exc))
-    a = AnalisisIA.objects.filter(clave=_clave(tipo, texto, nombres)).first()
-    return JsonResponse({"ok": True, **datos, "envio": texto,
-                         "analisis": _guardado(a)})
+    return JsonResponse({"ok": True, **datos})
+
+
+# ---------- chat ----------
+
+def _este_pc(vista):
+    """Gasta el cupo de la clave y el historial es privado: solo este PC."""
+    @wraps(vista)
+    def envoltura(request):
+        if not puede_gestionar(request):
+            return _error("La IA solo se consulta desde el PC del servidor.", 403)
+        return vista(request)
+    return envoltura
+
+
+def _nombres(reales):
+    """
+    Los genericos de esta prediccion y ademas los de todo lo demas que exista:
+    la pregunta puede nombrar cualquier estacion o consola.
+    """
+    reales, alias = dict(reales), []
+    letras = iter("ABCDEFGH")
+    estaciones = Estacion.objects.filter(codigo__in=ESTACIONES_PRINCIPALES)
+    for e in estaciones:
+        while e.nombre not in reales.values():
+            reales.setdefault(f"Estación {next(letras)}", e.nombre)
+        generico = next(g for g, r in reales.items() if r == e.nombre)
+        # "Nubia" por "La Nubia"; "Palogrande" por "Palogrande-Postgrados".
+        alias += [(p, generico) for p in re.split(
+            r"[\s-]+", e.nombre) if len(p) > 4]
+    n = 1
+    for c in ConsolaAmbient.objects.all():
+        generico = next((g for g, r in reales.items()
+                         if r == c.nombre and g.startswith("Consola")), None)
+        if generico is None:
+            while f"Consola {n}" in reales:
+                n += 1
+            generico = f"Consola {n}"
+            reales[generico] = c.nombre
+        alias.append((c.pk, generico))
+    return ia.Nombres(reales, alias)
+
+
+def _contexto(tipo, q, pregunta):
+    """
+    -> (datos en texto anonimo, Nombres). pregunta trae tambien la anterior:
+    "¿y en marzo?" necesita el anio que se dijo antes.
+    """
+    bruto = json.dumps([tipo, q], sort_keys=True).encode()
+    guardado = f"chat:{hashlib.sha256(bruto).hexdigest()}"
+    base = cache.get(guardado)
+    if base is None:
+        base = TIPOS[tipo](q)[1:]
+        cache.set(guardado, base, 120)       # preguntas seguidas: al instante
+    texto, reales = base
+    nombres = _nombres(reales)
+    oculta = nombres.ocultar(pregunta)
+    temas = predictor.temas(pregunta)
+    if temas and tipo != "consolas":
+        # Cada variable es un parrafo: quedan el titulo y las que se preguntan.
+        titulo, *partes = texto.split("\n\n")
+        texto = "\n\n".join([titulo, *(p for p in partes if any(
+            p.startswith(predictor.VARIABLES[v][0]) for v in temas))])
+    # En consolas la historia larga solo se manda si la pregunta la necesita.
+    if tipo != "consolas" or re.search(
+            r"(19|20)\d\d|años?\b|hist[oó]r|Estación", oculta, re.I):
+        todas = [(e, nombres.ocultar(e.nombre)) for e in Estacion.objects.filter(
+            codigo__in=ESTACIONES_PRINCIPALES)]
+        # Si nombra una estacion, solo esa; si no, la que esta en pantalla.
+        dichas = [x for x in todas if x[1] in oculta] or [
+            x for x in todas if x[1] in texto] or todas
+        for e, generico in dichas:
+            texto += "\n" + predictor.historia(e, generico, pregunta)
+    ahora = timezone.localtime()
+    return f"Hoy es {ahora:%Y-%m-%d} y son las {ahora:%H:%M}.\n{texto}", nombres
+
+
+def _mensaje(m):
+    return {"id": m.pk, "tipo": m.tipo, "consulta": m.consulta,
+            "pregunta": m.pregunta, "respuesta": m.respuesta,
+            "enviado": m.enviado, "cifras_dudosas": m.cifras_dudosas,
+            "modelo": m.modelo,
+            "creado": timezone.localtime(m.creado).isoformat()}
 
 
 @require_POST
+@_este_pc
 def api_ia(request):
     """
-    POST /api/v1/predictor/ia/ {"tipo": ..., "datos": {...}}
+    POST /api/v1/predictor/ia/
+    {"tipo", "datos": {...}, "pregunta", "conversacion": id o null}
 
-    Los numeros se vuelven a calcular aqui: del navegador solo se acepta que
-    se quiere predecir. Solo desde este PC, porque gasta el cupo de la clave.
+    Responde un JSON por linea: {"texto": lo que va} varias veces y al final
+    {"fin": mensaje, "conversacion": id} o {"error": ...}. Del navegador solo
+    se acepta que se mira y que se pregunta; los datos se arman aqui.
     """
-    if not puede_gestionar(request):
-        return _error("La IA solo se consulta desde el PC del servidor.", 403)
     try:
         j = json.loads(request.body)
-        tipo, q = j["tipo"], j["datos"]
-        if tipo not in TIPOS or not isinstance(q, dict):
+        tipo, pregunta = j["tipo"], " ".join(j["pregunta"].split())
+        q = {k: v for k, v in j["datos"].items()
+             if k in ("estacion", "anio", "contra", "consolas")}
+        if tipo not in TIPOS:
             raise ValueError
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, AttributeError):
         return _error("Petición no válida.")
+    if not 1 <= len(pregunta) <= MAX_PREGUNTA:
+        return _error(f"Escribe una pregunta de hasta {MAX_PREGUNTA} letras.")
+    charla = None
+    if j.get("conversacion") is not None:
+        charla = ConversacionIA.objects.filter(
+            pk=j["conversacion"] if isinstance(j["conversacion"], int)
+            else None).first()
+        if charla is None:
+            return _error("Esa conversación ya no existe.", 404)
+    previos = list(charla.mensajes.order_by("-id")[:ia.TURNOS]) if charla else []
     try:
-        _, texto, nombres = TIPOS[tipo](q)
-        clave = _clave(tipo, texto, nombres)
-        a = AnalisisIA.objects.filter(clave=clave).first()
-        if a is None or j.get("rehacer") is True:
-            r = ia.explicar(texto, nombres)
-            a, _ = AnalisisIA.objects.update_or_create(
-                clave=clave, defaults={
-                    "tipo": tipo, "enviado": texto, "modelo": r["modelo"],
-                    "respuesta": r["respuesta"],
-                    "cifras_dudosas": r["cifras_dudosas"],
-                    "creado": timezone.now()})
-            viejos = AnalisisIA.objects.order_by("-creado").values_list(
-                "pk", flat=True)[GUARDADOS:]
-            AnalisisIA.objects.filter(pk__in=list(viejos)).delete()
+        datos, nombres = _contexto(tipo, q, " ".join(
+            [m.pregunta for m in previos[:1]] + [pregunta]))
     except Invalido as exc:
         return _error(str(exc))
-    except ia.SinIA as exc:
-        return _error(str(exc), 503)
-    return JsonResponse({"ok": True, "analisis": _guardado(a)})
+    mensajes = []
+    for m in reversed(previos):
+        mensajes += [
+            {"role": "user", "content": nombres.ocultar(m.pregunta)},
+            {"role": "assistant", "content": nombres.ocultar(m.respuesta[:1500])}]
+    mensajes.append({"role": "user", "content":
+                     f"DATOS\n{datos}\n\nPREGUNTA\n{nombres.ocultar(pregunta)}"})
+    enviado = "\n\n".join(m["content"] for m in mensajes)
+
+    def linea(**x):
+        return json.dumps(x, ensure_ascii=False) + "\n"
+
+    def responder():
+        texto = modelo = ""
+        ultimo = 0.0
+        try:
+            for texto, modelo in ia.conversar(mensajes):
+                if time.monotonic() - ultimo > 0.08:
+                    ultimo = time.monotonic()
+                    yield linea(texto=nombres.mostrar(texto))
+        except ia.SinIA as exc:
+            yield linea(error=str(exc))
+            return
+        ahora = timezone.now()
+        c = charla or ConversacionIA(titulo=pregunta[:80])
+        c.actualizado = ahora
+        c.save()
+        m = MensajeIA.objects.create(
+            conversacion=c, tipo=tipo, consulta=q, pregunta=pregunta,
+            respuesta=nombres.mostrar(texto), enviado=enviado, modelo=modelo,
+            cifras_dudosas=ia.cifras_inventadas(texto, enviado), creado=ahora)
+        viejas = ConversacionIA.objects.values_list("pk", flat=True)[GUARDADAS:]
+        ConversacionIA.objects.filter(pk__in=list(viejas)).delete()
+        yield linea(fin=_mensaje(m), conversacion=c.pk)
+
+    r = StreamingHttpResponse(responder(), content_type="application/x-ndjson")
+    r["Cache-Control"] = "no-store"
+    r["X-Accel-Buffering"] = "no"            # detras de nginx, sin acumular
+    return r
+
+
+@require_GET
+@_este_pc
+def api_historial_ia(request):
+    """GET /api/v1/predictor/ia/historial/ (todas) o ?id=N (sus mensajes)"""
+    pk = request.GET.get("id")
+    if pk is None:
+        return JsonResponse({"ok": True, "conversaciones": [
+            {"id": c.pk, "titulo": c.titulo,
+             "actualizado": timezone.localtime(c.actualizado).isoformat()}
+            for c in ConversacionIA.objects.all()]})
+    c = ConversacionIA.objects.filter(pk=pk).first() if pk.isdecimal() else None
+    if c is None:
+        return _error("Esa conversación ya no existe.", 404)
+    return JsonResponse({"ok": True, "id": c.pk, "mensajes": [
+        _mensaje(m) for m in c.mensajes.all()]})
+
+
+@require_POST
+@_este_pc
+def api_borrar_ia(request):
+    """POST /api/v1/predictor/ia/borrar/ {"id": N}"""
+    try:
+        pk = int(json.loads(request.body)["id"])
+    except (ValueError, KeyError, TypeError):
+        return _error("Petición no válida.")
+    ConversacionIA.objects.filter(pk=pk).delete()
+    return JsonResponse({"ok": True})
 
 
 @require_GET
@@ -287,6 +426,6 @@ def pagina(request):
             "consolas": [{"id": c.pk, "nombre": c.nombre} for c in
                          ConsolaAmbient.objects.filter(
                              activa=True, estacion__isnull=False)],
-            "max_consolas": MAX_CONSOLAS,
+            "max_consolas": MAX_CONSOLAS, "max_pregunta": MAX_PREGUNTA,
             "ia": puede_gestionar(request), "clave": bool(ia.clave())},
         "version_estaticos": version_estaticos()})

@@ -264,25 +264,44 @@ class ResumenHora(models.Model):
         return f"{self.estacion_id} @ {self.dia} {self.hora:02d}:00"
 
 
-class AnalisisIA(models.Model):
-    """
-    Lo que respondio la IA del Predictor. No se publica en Vercel.
+class ConversacionIA(models.Model):
+    """Una charla con la IA del Predictor. No se publica en Vercel."""
 
-    enviado es exactamente el texto que salio hacia OpenRouter: sin nombres,
-    lecturas ni ubicacion.
-    """
-
-    clave = models.CharField(max_length=64, unique=True)
-    tipo = models.CharField(max_length=10)
-    enviado = models.TextField()
-    respuesta = models.JSONField()
-    cifras_dudosas = models.JSONField(default=list)
-    modelo = models.CharField(max_length=100)
-    creado = models.DateTimeField(db_index=True)
+    titulo = models.CharField(max_length=80)
+    actualizado = models.DateTimeField(db_index=True)
 
     class Meta:
-        verbose_name = "analisis de IA"
-        verbose_name_plural = "analisis de IA"
+        verbose_name = "conversacion con la IA"
+        verbose_name_plural = "conversaciones con la IA"
+        ordering = ["-actualizado"]
 
     def __str__(self):
-        return f"{self.tipo} {self.creado:%Y-%m-%d %H:%M}"
+        return self.titulo
+
+
+class MensajeIA(models.Model):
+    """
+    Una pregunta y su respuesta.
+
+    enviado es exactamente el texto que salio hacia OpenRouter, sin nombres ni
+    ubicacion. consulta es la prediccion que habia en pantalla.
+    """
+
+    conversacion = models.ForeignKey(
+        ConversacionIA, on_delete=models.CASCADE, related_name="mensajes")
+    tipo = models.CharField(max_length=10)
+    consulta = models.JSONField(default=dict)
+    pregunta = models.TextField()
+    respuesta = models.TextField()
+    enviado = models.TextField()
+    cifras_dudosas = models.JSONField(default=list)
+    modelo = models.CharField(max_length=100)
+    creado = models.DateTimeField()
+
+    class Meta:
+        verbose_name = "mensaje de la IA"
+        verbose_name_plural = "mensajes de la IA"
+        ordering = ["id"]
+
+    def __str__(self):
+        return self.pregunta[:60]

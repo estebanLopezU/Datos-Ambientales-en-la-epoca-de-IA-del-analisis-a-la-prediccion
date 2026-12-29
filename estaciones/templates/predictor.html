@@ -45,20 +45,29 @@
       <div class="tabla-marco"><table id="tabla"></table></div>
     </section>
     <section class="panel" id="extra" hidden></section>
-
-    <section class="panel" aria-labelledby="t-ia">
-      <div class="panel-cab">
-        <h2 id="t-ia">Qué dice la IA</h2>
-        <button type="button" class="boton principal-boton" id="pedir-ia">Explicar con IA</button>
-      </div>
-      <div id="ia" aria-live="polite"></div>
-      <details id="envio">
-        <summary>Qué datos salen de este equipo</summary>
-        <p class="nota">Solo este texto: promedios y predicciones, sin nombres, lecturas, IP ni ubicación. Se exige un proveedor que no guarde ni use lo enviado.</p>
-        <pre id="envio-texto"></pre>
-      </details>
-    </section>
   </div>
+
+  <section class="panel" id="chat" aria-labelledby="t-ia">
+    <div class="panel-cab">
+      <h2 id="t-ia">Pregúntale a la IA</h2>
+      <button type="button" class="boton" id="nueva">Nueva conversación</button>
+    </div>
+    <div class="chat-marco">
+      <div class="chat">
+        <div id="mensajes" aria-live="polite"></div>
+        <div id="sugerencias" class="sugerencias"></div>
+        <form id="form-ia">
+          <textarea id="pregunta" rows="1" aria-label="Tu pregunta" placeholder="Escribe tu pregunta…"></textarea>
+          <button class="boton principal-boton" id="enviar">Enviar</button>
+        </form>
+        <p class="nota">Responde sobre la predicción que tienes en pantalla y el historial. Puede equivocarse: los números válidos son los de la página.</p>
+      </div>
+      <aside aria-labelledby="t-hist">
+        <h3 id="t-hist">Historial</h3>
+        <ul id="historial"></ul>
+      </aside>
+    </div>
+  </section>
   </div>
   </main>
 </div>
