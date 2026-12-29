@@ -328,7 +328,7 @@ Pruebas del modulo: `python manage.py test estaciones.tests_ambient`.
 
 ## Panel publico en Vercel (LUNA / estacion 99)
 
-El dashboard publico vive en `https://est-campus-unal.vercel.app/ambient/?consola=LUNA`
+El dashboard publico vive en `https://climaunal.vercel.app/ambient/?consola=LUNA`
 y muestra los datos de la consola **LUNA** (estacion 99, Ambient experimentoUN).
 
 ### Requisitos para que LUNA aparezca EN LINEA
