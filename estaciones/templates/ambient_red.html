@@ -14,6 +14,7 @@
     <h1>Consolas meteorológicas</h1>
     <div class="franja-fin">{% if gestion %}<button type="button" class="boton principal-boton" id="agregar">Agregar consola</button>{% endif %}{% include "_boton_tema.html" %}</div>
   </header>
+  {% include "_publicacion.html" %}
   {% if no_encontrada %}<section class="aviso"><p>No hay ninguna consola llamada «{{ no_encontrada }}».</p></section>{% endif %}
   <div id="consolas" class="consolas"></div>
   <section class="panel">

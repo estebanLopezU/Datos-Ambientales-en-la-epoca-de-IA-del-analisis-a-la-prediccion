@@ -19,7 +19,7 @@ from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET
 
-from estaciones import clima, pronostico
+from estaciones import clima, pronostico, publicacion
 from estaciones.api.ambient import (
     AMBIENT_CODIGO, diagnostico, dispositivo_desde_params,
     estacion_de_consola, traducir_ambient,
@@ -129,6 +129,7 @@ def resumen_consola(consola):
     if consola.ultimo_reporte is not None:
         hace_seg = int((ahora - consola.ultimo_reporte).total_seconds())
         en_linea = hace_seg <= consola.umbral_min * 60
+    copia = not en_linea and publicacion.reportaba_al_publicar(consola, ahora)
     resumen = {"temperatura": None, "humedad_relativa": None,
                "velocidad_viento": None, "timestamp": None}
     if consola.estacion_id is not None:
@@ -144,7 +145,8 @@ def resumen_consola(consola):
     return {
         "device_id": consola.device_id,
         "nombre": consola.nombre,
-        "en_linea": en_linea,
+        "en_linea": en_linea or copia,
+        "copia": copia,         # enviaba datos al hacer la copia publica
         "hace_seg": hace_seg,
         "ultimo_reporte": (consola.ultimo_reporte.isoformat()
                             if consola.ultimo_reporte else None),
@@ -482,6 +484,8 @@ def estado_red(consola, ahora=None, sondear=True):
     hace = int((ahora - consola.ultimo_reporte).total_seconds())
     if hace <= consola.umbral_min * 60:
         return True, "reporte", hace
+    if publicacion.reportaba_al_publicar(consola, ahora):
+        return True, "copia", hace
     alcanzable = _alcanzable(consola.ip_origen, sondear)
     if alcanzable is True:
         return True, "red", hace
@@ -493,6 +497,7 @@ def estado_red(consola, ahora=None, sondear=True):
 def estado_texto(motivo):
     return {
         "reporte": "EN LINEA",
+        "copia": "EN LINEA · copia publicada",
         "red": "EN LINEA · sin datos",
         "sin-red": "SIN CONEXION",
         "desconocido": "SIN DATOS RECIENTES",

@@ -1,9 +1,16 @@
 # -*- coding: utf-8 -*-
 """Pruebas del modulo Ambient (estacion 99, aislada de 24/29)."""
+import json
+import subprocess
+import tempfile
 from datetime import datetime, timedelta, timezone as dt_utc
+from io import StringIO
+from pathlib import Path
 from unittest.mock import patch
 
 from django.core.cache import cache
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.test import Client, TestCase
 from django.utils import timezone
 
@@ -12,7 +19,9 @@ from estaciones.api.ambient import (
     AMBIENT_CODIGO, dispositivo_desde_params, estacion_ambient,
     traducir_ambient,
 )
+from estaciones import publicacion
 from estaciones.api import ambient_vistas
+from estaciones.management.commands import publicar
 from estaciones.ml.luna import predecir
 from estaciones.pronostico import armar_tarjetas
 
@@ -652,3 +661,92 @@ class GestionConsolasTest(TestCase):
         self.assertEqual(estricto.post(
             self.BASE + "eliminar/?consola=LUNA").status_code, 403)
         self.assertTrue(ConsolaAmbient.objects.get(pk="LUNA").activa)
+
+
+class PublicacionTest(TestCase):
+    """La copia publica dice cuando se hizo y no da por caida a la consola."""
+
+    def setUp(self):
+        self.ahora = timezone.now()
+        self.consola = ConsolaAmbient.objects.create(
+            device_id="LUNA", nombre="LUNA", estacion=estacion_ambient(),
+            ultimo_reporte=self.ahora - timedelta(minutes=27))
+        self.archivo = Path(tempfile.mkdtemp()) / "publicacion.json"
+        p = patch.object(publicacion, "ARCHIVO", self.archivo)
+        p.start()
+        self.addCleanup(p.stop)
+        self.addCleanup(publicacion.actual.cache_clear)
+
+    def _publicada(self, hace_min, cada=30):
+        self.archivo.write_text(json.dumps({
+            "publicado": (self.ahora - timedelta(minutes=hace_min)).isoformat(),
+            "cada_min": cada, "huella": "x"}), encoding="utf-8")
+        publicacion.actual.cache_clear()
+
+    def test_consola_que_reportaba_al_publicar(self):
+        with self.settings(EN_VERCEL=True, SOLO_LECTURA=True):
+            self._publicada(25)
+            self.assertEqual(ambient_vistas.estado_red(self.consola)[:2],
+                             (True, "copia"))
+            r = ambient_vistas.resumen_consola(self.consola)
+            self.assertTrue(r["en_linea"] and r["copia"])
+            self.assertContains(self.client.get("/ambient/"),
+                                "Cada 30 minutos se revisa")
+            # Copia hecha a mano, o consola ya apagada al publicar.
+            self._publicada(25, cada=None)
+            self.assertFalse(ambient_vistas.estado_red(self.consola)[0])
+            self.assertNotContains(self.client.get("/ambient/"), "se revisa")
+            self._publicada(5)
+            self.assertFalse(ambient_vistas.estado_red(self.consola)[0])
+
+    def test_copia_vieja_no_da_por_conectada(self):
+        self.consola.ultimo_reporte = self.ahora - timedelta(minutes=62)
+        with self.settings(EN_VERCEL=True):
+            self._publicada(60)
+            self.assertFalse(ambient_vistas.estado_red(self.consola)[0])
+
+    def test_en_el_servidor_no_aparece(self):
+        self._publicada(5)
+        self.assertNotContains(self.client.get("/ambient/"),
+                               "Datos publicados")
+
+    def _publicar(self, codigo=0, **op):
+        salida = StringIO()
+        ok = subprocess.CompletedProcess([], 0, "", "")
+        with patch.object(publicar, "_git", return_value=op.pop("git", "")), \
+                patch.object(publicar, "CANDADO",
+                             self.archivo.with_name("candado")), \
+                patch.object(publicar.shutil, "which", return_value="vercel"), \
+                patch.object(publicar, "call_command"), \
+                patch.object(publicar.subprocess, "run", side_effect=[
+                    ok, subprocess.CompletedProcess([], codigo, "", "falla")
+                ]) as run:
+            try:
+                call_command("publicar", stdout=salida, **op)
+            finally:
+                self.llamadas = run.call_count
+        return salida.getvalue()
+
+    def test_publica_solo_si_hay_cambios(self):
+        self._publicar(cada=30)
+        self.assertEqual(self.llamadas, 2)
+        self.assertEqual(json.loads(self.archivo.read_text())["cada_min"], 30)
+        self.assertIn("No hay cambios", self._publicar(cada=30))
+        self.assertEqual(self.llamadas, 0)
+        Lectura.objects.create(estacion=self.consola.estacion,
+                               timestamp=self.ahora, temperatura=20)
+        self._publicar(cada=30)
+        self.assertEqual(self.llamadas, 2)
+        self.assertFalse(self.archivo.with_name("candado").exists())
+
+    def test_si_falla_se_reintenta(self):
+        with self.assertRaises(CommandError):
+            self._publicar(codigo=1, cada=30)
+        self.assertFalse(self.archivo.exists())
+        self._publicar(cada=30)
+        self.assertEqual(self.llamadas, 2)
+
+    def test_automatica_no_sube_codigo_sin_guardar(self):
+        with self.assertRaises(CommandError):
+            self._publicar(cada=30, git=" M estaciones/views.py")
+        self.assertEqual(self.llamadas, 0)

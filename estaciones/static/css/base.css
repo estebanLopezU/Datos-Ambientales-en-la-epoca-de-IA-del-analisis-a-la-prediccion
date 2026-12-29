@@ -111,6 +111,8 @@ code { background: var(--alto); border-radius: 5px; padding: 1px 6px; overflow-w
 .punto.viejo { background: var(--v-rad); }
 .punto.muerto { background: var(--mal); }
 
+.publicacion { margin: -8px 0 14px; color: var(--texto-suave); font-size: .88rem; }
+
 /* ---------- Portada ---------- */
 .portada {
   position: relative; overflow: hidden; isolation: isolate; border-radius: 20px;

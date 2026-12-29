@@ -43,6 +43,7 @@ function hace(seg) {
 // ---------- Estado de la conexion ----------
 const ESTADOS = {
   reporte: ['vivo', 'En vivo'],
+  copia: ['vivo', 'Enviando datos'],
   red: ['viejo', 'Encendida, sin enviar datos'],
   'sin-red': ['muerto', 'Desconectada'],
   desconocido: ['muerto', 'Desconectada'],
@@ -55,7 +56,7 @@ function pintarEstado(j) {
   $('estado-punto').className = 'punto ' + clase;
   if ($('estado').textContent !== texto) $('estado').textContent = texto;
   const aviso = $('aviso');
-  aviso.hidden = motivo === 'reporte';
+  aviso.hidden = motivo === 'reporte' || motivo === 'copia';
   if (motivo === 'nunca') {
     $('aviso-titulo').textContent = `${CONSOLA} todavía no ha enviado datos`;
     $('aviso-texto').textContent = 'Cuando se conecte, sus lecturas aparecerán aquí.';
