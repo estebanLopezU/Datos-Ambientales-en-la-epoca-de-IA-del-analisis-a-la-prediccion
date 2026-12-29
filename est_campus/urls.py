@@ -6,7 +6,7 @@ from django.urls import path
 
 from estaciones import views
 from estaciones import views_ambient
-from estaciones.api import ambient_vistas, endpoints
+from estaciones.api import ambient_gestion, ambient_vistas, endpoints
 
 urlpatterns = [
     # Dashboard
@@ -51,4 +51,14 @@ if not settings.SOLO_LECTURA:
         # Receptor Ambient Weather (protocolo Wunderground, estacion 99)
         path('weatherstation/updateweatherstation.php',
              ambient_vistas.ambient_recibir, name='ambient_recibir'),
+
+        # Agregar, editar, eliminar y probar consolas (solo desde este PC)
+        path('api/v1/ambient/consolas/crear/', ambient_gestion.crear,
+             name='consola_crear'),
+        path('api/v1/ambient/consolas/editar/', ambient_gestion.editar,
+             name='consola_editar'),
+        path('api/v1/ambient/consolas/eliminar/', ambient_gestion.eliminar,
+             name='consola_eliminar'),
+        path('api/v1/ambient/consolas/probar/', ambient_gestion.probar,
+             name='consola_probar'),
     ]

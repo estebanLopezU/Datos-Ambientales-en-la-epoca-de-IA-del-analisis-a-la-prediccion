@@ -5,7 +5,7 @@
 <title>{{ consola.nombre }} · Estaciones UNAL Manizales</title>
 <link rel="stylesheet" href="{% static 'css/luna.css' %}?v={{ version_estaticos }}">
 </head>
-<body data-escena="standby" data-momento="dia" data-consola="{{ consola.device_id }}">
+<body data-escena="standby" data-momento="dia" data-consola="{{ consola.device_id }}" data-nombre="{{ consola.nombre }}" data-lugar="{{ lugar }}">
 <div class="app">
   {% include "_menu.html" with seccion="consolas" %}
   <main class="principal">
@@ -15,6 +15,7 @@
     <h1><a href="/ambient/">Consolas</a> / {{ consola.nombre }}</h1>
     <div class="franja-fin">
       <span class="estado" role="status"><span id="estado-punto" class="punto"></span><span id="estado"></span></span>
+      {% if gestion %}<a class="boton" href="/ambient/?editar={{ consola.device_id|urlencode:'' }}">Editar</a>{% endif %}
       {% include "_boton_tema.html" %}
     </div>
   </header>
@@ -71,12 +72,13 @@
 
   <section class="panel" aria-labelledby="t-pronostico">
     <div class="panel-cab">
-      <h2 id="t-pronostico">Pronóstico para Manizales</h2>
+      <h2 id="t-pronostico">Pronóstico para {{ lugar }}</h2>
       <span class="origen">De Open-Meteo, no lo mide {{ consola.nombre }}</span>
     </div>
     <div id="pronostico" class="nota">Consultando el pronóstico…</div>
   </section>
 
+  {% if consola.prediccion == "propia" %}
   <section class="panel" aria-labelledby="t-prediccion">
     <div class="panel-cab">
       <h2 id="t-prediccion">Predicción propia, próximas 6 horas</h2>
@@ -84,6 +86,7 @@
     </div>
     <div id="prediccion" class="cargando">Calculando…</div>
   </section>
+  {% endif %}
 
   <details class="panel tecnico">
     <summary>Datos técnicos de la conexión</summary>
@@ -91,7 +94,7 @@
       <dt>Identificador</dt><dd>{{ consola.device_id }}</dd>
       <dt>Programa de la consola</dt><dd>{{ consola.software|default:"--" }}</dd>
       {% if not solo_lectura %}<dt>IP en la red local</dt><dd>{{ consola.ip_origen|default:"--" }}</dd>{% endif %}
-      <dt>Se da por desconectada tras</dt><dd>{{ umbral_min }} min sin reportar</dd>
+      <dt>Se da por desconectada tras</dt><dd>{{ consola.umbral_min }} min sin reportar</dd>
       {% if diagnostico %}
       <dt>Avisos del último reporte</dt><dd>{{ diagnostico.avisos|join:"; "|default:"ninguno" }}</dd>
       <dt>Sensores que llegaron vacíos</dt><dd>{{ diagnostico.sin_sensor|join:", "|default:"ninguno" }}</dd>

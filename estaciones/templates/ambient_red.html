@@ -12,7 +12,7 @@
   <div class="contenedor">
   <header class="franja">
     <h1>Consolas meteorológicas</h1>
-    <div class="franja-fin">{% include "_boton_tema.html" %}</div>
+    <div class="franja-fin">{% if gestion %}<button type="button" class="boton principal-boton" id="agregar">Agregar consola</button>{% endif %}{% include "_boton_tema.html" %}</div>
   </header>
   {% if no_encontrada %}<section class="aviso"><p>No hay ninguna consola llamada «{{ no_encontrada }}».</p></section>{% endif %}
   <div id="consolas" class="consolas"></div>
@@ -25,13 +25,58 @@
           <li>En la consola, en <b>Custom Server</b>: protocolo <b>Wunderground</b>, IP <code>192.168.137.1</code>, puerto <code>5000</code>, ruta <code>/weatherstation/updateweatherstation.php</code>.</li>
           <li>No hay que recargar: cuando llegue el primer dato, el panel pasa solo a <b>en vivo</b>.</li>
         </ol>
-    <p class="nota">Cada consola nueva aparece aquí sola y guarda sus datos aparte. Se da por desconectada tras {{ umbral_min }} minutos sin reportar.</p>
+    <p class="nota">Cada consola guarda sus datos aparte. Si una empieza a enviar datos sin haberla agregado, aparece aquí sola.{% if not gestion %} Para agregar, editar o eliminar consolas, abre esta página en el PC del servidor.{% endif %}</p>
   </section>
   </div>
   </main>
 </div>
+{% if gestion %}
+<dialog id="dlg-consola" aria-labelledby="dlg-titulo">
+  <form id="form-consola" novalidate>
+    {% csrf_token %}
+    <h2 id="dlg-titulo">Agregar consola</h2>
+    {% for campo in formulario %}
+    {% if campo.name == "lugar" %}<h3>Clima de esta consola</h3>{% endif %}
+    <div class="campo campo-{{ campo.name }}">
+      <label for="{{ campo.id_for_label }}">{{ campo.label }}</label>
+      {{ campo }}
+      {% if campo.help_text %}<p class="nota" id="{{ campo.id_for_label }}_helptext">{{ campo.help_text }}</p>{% endif %}
+      <p class="error" data-error="{{ campo.name }}" role="alert"></p>
+    </div>
+    {% if campo.name == "longitud" %}<p class="nota campo-ancho">Sin coordenadas, el pronóstico es el de Manizales.</p>{% endif %}
+    {% endfor %}
+    <p class="error campo-ancho" data-error="general" role="alert"></p>
+    <div class="acciones"><button type="button" class="boton" data-cerrar>Cancelar</button><button class="boton principal-boton">Guardar</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-eliminar" aria-labelledby="eli-titulo">
+  <form id="form-eliminar" novalidate>
+    <h2 id="eli-titulo"></h2>
+    <label class="opcion"><input type="radio" name="borrar_datos" value="0" checked>
+      <span><b>Quitarla y conservar sus lecturas</b><br>Deja de recibir datos. Si la agregas otra vez con el mismo identificador, vuelve con su historial.</span></label>
+    <label class="opcion"><input type="radio" name="borrar_datos" value="1">
+      <span><b>Borrarla con todas sus lecturas</b><br>No se puede deshacer. Si sigue enviando datos, volverá a aparecer como nueva.</span></label>
+    <div class="campo" id="caja-confirmar" hidden>
+      <label for="confirmar"></label>
+      <input id="confirmar" name="confirmar" autocomplete="off">
+    </div>
+    <p class="error" data-error="confirmar" role="alert"></p>
+    <p class="error" data-error="general" role="alert"></p>
+    <div class="acciones"><button type="button" class="boton" data-cerrar>Cancelar</button><button class="boton peligro">Eliminar</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-probar" aria-labelledby="pro-titulo">
+  <h2 id="pro-titulo"></h2>
+  <ul id="pro-pasos" class="pasos" aria-live="polite"></ul>
+  <div id="pro-guia"></div>
+  <div class="acciones"><button type="button" class="boton" id="pro-otra">Probar otra vez</button><button type="button" class="boton principal-boton" data-cerrar>Cerrar</button></div>
+</dialog>
+{% endif %}
 {{ inicial|json_script:"inicial" }}
 <script src="{% static 'js/tema.js' %}?v={{ version_estaticos }}"></script>
 <script src="{% static 'js/luna_red.js' %}?v={{ version_estaticos }}"></script>
+{% if gestion %}<script src="{% static 'js/consolas_gestion.js' %}?v={{ version_estaticos }}"></script>{% endif %}
 </body>
 </html>

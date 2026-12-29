@@ -326,6 +326,21 @@ Pruebas del modulo: `python manage.py test estaciones.tests_ambient`.
 - Unidades inferidas de la nomenclatura de la red (ver `Excel_Organizado/README.md`):
   confirmar con la ficha tecnica.
 
+### Agregar, editar y eliminar consolas
+
+En `/ambient/`, desde el navegador del PC del servidor. Otros equipos de la red
+y las paginas de internet solo pueden mirar.
+
+- **Agregar:** identificador (el mismo ID que se pone en la consola), nombre, IP
+  y su configuracion. La estacion se crea sola (100 en adelante).
+- **Configuracion propia de cada consola:** minutos para darla por desconectada,
+  lugar y coordenadas del pronostico, y si usa el modelo propio o solo
+  Open-Meteo. El modelo propio solo se admite a menos de 25 km de Manizales.
+- **Probar conexion:** dice si responde en la red, si envia datos y que hay que
+  poner en su *Custom Server*.
+- **Eliminar:** la quita conservando sus lecturas (vuelve al agregarla con el
+  mismo ID) o borra todo, escribiendo el ID para confirmar.
+
 ## Compartir en vivo por internet (tunel)
 
 ```powershell

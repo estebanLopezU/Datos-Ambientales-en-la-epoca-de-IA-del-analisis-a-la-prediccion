@@ -69,7 +69,17 @@ class ConsolaAmbient(models.Model):
         null=True, blank=True,
         help_text="Que mando en el ultimo reporte y que se guardo (sin claves)",
     )
-    activa = models.BooleanField(default=True)
+    activa = models.BooleanField(
+        default=True,
+        help_text="False = eliminada de la lista, conservando sus lecturas")
+    umbral_min = models.PositiveSmallIntegerField(
+        default=10, help_text="Minutos sin reportar para darla por desconectada")
+    PREDICCION_PROPIA = "propia"
+    PREDICCION_OPENMETEO = "openmeteo"
+    prediccion = models.CharField(
+        max_length=12, default=PREDICCION_PROPIA,
+        choices=[(PREDICCION_PROPIA, "Modelo propio y Open-Meteo"),
+                 (PREDICCION_OPENMETEO, "Solo Open-Meteo")])
 
     class Meta:
         verbose_name = "consola Ambient"
