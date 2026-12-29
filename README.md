@@ -396,11 +396,13 @@ los rapidos, y contesta el primero que pueda. **Nunca se usan modelos de pago.**
 probar primero otros gratuitos, agrega a ese archivo
 `OPENROUTER_MODELOS=modelo1:free,modelo2:free`.
 
-**NVIDIA (opcional, apagada):** contesta en segundos cuando los demas estan llenos,
-pero los [terminos de su clave gratuita](https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf)
-le permiten usar lo enviado para mejorar sus modelos (punto 3.3) y son solo para
-pruebas, no para un servicio definitivo (1.2). Por eso solo se usa en las preguntas
-en que se marca la casilla del chat. La clave se pone con
+**NVIDIA (la primera en contestar en este PC):** en una prueba de 50 preguntas, 8 a la
+vez, contesto las 50 en unos 2 segundos cada una (29-dic-2026). OpenRouter queda de
+respaldo si falla o tarda. Se apaga con la casilla del chat. Los
+[terminos de su clave gratuita](https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf)
+le permiten usar lo enviado para mejorar sus modelos (3.3) y son solo para pruebas, no
+para un servicio definitivo (1.2) ni para ofrecerla a otros (4.2): por eso no se usa
+con los visitantes del servidor ni del enlace compartido. La clave se pone con
 `python manage.py clave_ia --nvidia`; sin ella la casilla no aparece.
 
 **Proteccion de datos** (`estaciones/privacidad.py`). Las preguntas y respuestas se

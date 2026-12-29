@@ -203,5 +203,7 @@ class Nombres:
             marcas[f"\0{i}\0"] = real
             texto = patron.sub(f"\0{i}\0", texto)
         for marca, real in marcas.items():
+            if real.startswith("La "):       # "la Estación A" -> "La Nubia"
+                texto = re.sub(rf"\b[Ll]a {marca}", marca, texto)
             texto = texto.replace(marca, real)
         return texto
