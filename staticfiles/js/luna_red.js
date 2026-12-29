@@ -12,15 +12,25 @@ function nodo(etq, clase, texto) {
   return n;
 }
 
-function pintar(consolas) {
-  caja.replaceChildren(...consolas.map((c) => {
-    const a = nodo('a', 'consola panel');
-    a.href = '/ambient/?consola=' + encodeURIComponent(c.device_id);
+let consolas = [], visto = '';
+
+function pintar(lista) {
+  consolas = lista;
+  // Si nada visible cambio no se redibuja: no se pierde el foco del teclado.
+  const huella = JSON.stringify(lista.map((c) => ({ ...c, hace_seg: 0, ultimo_reporte: !!c.ultimo_reporte })));
+  if (huella === visto) return;
+  visto = huella;
+  caja.replaceChildren(...lista.map((c) => {
+    const a = nodo('article', 'consola panel');
+    const enlace = nodo('a', '', c.nombre);
+    enlace.href = '/ambient/?consola=' + encodeURIComponent(c.device_id);
+    const h = nodo('h2');
+    h.append(enlace);
     const t = nodo('div', 'titulo');
     const estado = nodo('span', 'estado');
-    estado.append(nodo('span', 'punto ' + (c.en_linea ? 'vivo' : 'muerto')),
-      c.en_linea ? 'En vivo' : 'Desconectada');
-    t.append(nodo('h2', '', c.nombre), estado);
+    estado.append(nodo('span', 'punto ' + (c.en_linea ? 'vivo' : c.ultimo_reporte ? 'muerto' : 'viejo')),
+      c.en_linea ? 'En vivo' : c.ultimo_reporte ? 'Desconectada' : 'Esperando datos');
+    t.append(h, estado);
     const fecha = c.timestamp && new Date(c.timestamp).toLocaleString('es-CO',
       { timeZone: 'America/Bogota', dateStyle: 'long', timeStyle: 'short' });
     const d = nodo('div', 'datos');
@@ -32,19 +42,26 @@ function pintar(consolas) {
     });
     a.append(t, nodo('p', '', fecha ? 'Última lectura: ' + fecha
       : 'Todavía no ha enviado lecturas'), d);
+    if (window.accionesConsola) a.append(window.accionesConsola(c));
     return a;
   }));
-  if (!consolas.length) {
+  if (!lista.length) {
     caja.append(nodo('p', 'nota', 'Todavía no se ha conectado ninguna consola.'));
   }
 }
 
-pintar(JSON.parse(document.getElementById('inicial').textContent));
-setInterval(async () => {
-  if (document.hidden) return;
+async function actualizar() {
   try {
     const r = await fetch('/api/v1/ambient/consolas/');
     if (r.ok) pintar((await r.json()).consolas);
   } catch (e) { /* sin servidor: se deja lo ultimo que se vio */ }
-}, 15000);
+}
+
+window.listaConsolas = {
+  actualizar,
+  buscar: (id) => consolas.find((c) => c.device_id === id),
+  redibujar: () => { visto = ''; pintar(consolas); },
+};
+pintar(JSON.parse(document.getElementById('inicial').textContent));
+setInterval(() => { if (!document.hidden) actualizar(); }, 15000);
 })();

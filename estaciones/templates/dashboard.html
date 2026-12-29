@@ -46,11 +46,10 @@
            data-lon="{{ tarjeta.estacion.longitud|unlocalize }}"
            data-modo="{{ tarjeta.modo }}">
     {% if tarjeta.estacion.codigo == 29 %}
-    <div class="portada" style="--foto:url('{% static 'img/palogrande2.webp' %}');--foto-y:32%">
-      <a class="portada-credito" target="_blank" rel="noopener" href="https://commons.wikimedia.org/wiki/File:Unal_Manizales_-_Palogrande.jpg">Foto: Palogrande, Wikimedia Commons</a>
-    {% else %}
     <div class="portada" style="--foto:url('{% static 'img/mzl.webp' %}');--foto-y:36%">
       <a class="portada-credito" target="_blank" rel="noopener" href="https://commons.wikimedia.org/wiki/File:UNAL_MZL.JPG">Foto: UNAL Manizales, Wikimedia Commons</a>
+    {% else %}
+    <div class="portada" style="--foto:url('{% static 'img/nubia-campus.webp' %}');--foto-y:72%">
     {% endif %}
       <div>
         <h2 class="portada-lugar">{{ tarjeta.estacion.nombre }}</h2>
@@ -289,7 +288,7 @@
       <h2>Lo que no miden</h2>
       <p>El estado del cielo, el pron&oacute;stico y la visibilidad vienen del modelo
       Open-Meteo. El &iacute;ndice UV se estima a partir de la radiaci&oacute;n solar.
-      Las fotos son de <a href="https://commons.wikimedia.org/wiki/Category:Universidad_Nacional_de_Colombia,_Manizales" target="_blank" rel="noopener">Wikimedia Commons (CC)</a>.</p>
+      La foto de Palogrande es de <a href="https://commons.wikimedia.org/wiki/File:UNAL_MZL.JPG" target="_blank" rel="noopener">Wikimedia Commons (CC)</a>.</p>
     </div>
   </footer>
 

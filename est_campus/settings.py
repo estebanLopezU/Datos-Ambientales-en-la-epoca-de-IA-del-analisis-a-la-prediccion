@@ -12,6 +12,7 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 
 from pathlib import Path
 import os
+import socket
 
 from est_campus.rutas import ruta_db_local
 
@@ -66,6 +67,13 @@ if EN_VERCEL:
     ALLOWED_HOSTS += ['.vercel.app']
 if EN_TUNEL:
     ALLOWED_HOSTS += ['.trycloudflare.com']
+if not SOLO_LECTURA:
+    # Una consola puede estar en otra red del PC (el wifi de la casa, no solo
+    # la zona movil): se aceptan las direcciones propias de este equipo.
+    try:
+        ALLOWED_HOSTS += socket.gethostbyname_ex(socket.gethostname())[2]
+    except OSError:
+        pass
 _extra = os.environ.get('ALLOWED_HOSTS', '').strip()
 if _extra:
     ALLOWED_HOSTS += [h.strip() for h in _extra.split(',') if h.strip()]

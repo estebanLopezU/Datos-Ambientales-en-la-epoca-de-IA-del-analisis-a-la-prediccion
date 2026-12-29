@@ -2,11 +2,11 @@
 (function () {
 'use strict';
 
-const CONSOLA = document.body.dataset.consola;
+const { consola: ID, nombre: CONSOLA, lugar: LUGAR } = document.body.dataset;
 const ZONA = 'America/Bogota';
 const $ = (id) => document.getElementById(id);
 const api = (ruta, extra) => `/api/v1/ambient/${ruta}/?` +
-  new URLSearchParams({ consola: CONSOLA, ...extra });
+  new URLSearchParams({ consola: ID, ...extra });
 
 async function pedir(url) {
   const r = await fetch(url);
@@ -456,7 +456,7 @@ function tira(datos, celda) {
 async function cargarPronostico() {
   const caja = $('ahora'), detalle = $('pronostico');
   let j = null;
-  try { j = await pedir('/api/v1/ambient/pronostico/'); } catch (e) { /* se avisa abajo */ }
+  try { j = await pedir(api('pronostico')); } catch (e) { /* se avisa abajo */ }
   if (!j || !j.ok) {
     if (!clima) {
       caja.textContent = 'No hay conexión con Open-Meteo. Se reintenta solo.';
@@ -468,7 +468,7 @@ async function cargarPronostico() {
   const a = j.actual;
   const lluvia = (p) => nodo('div', 'p', p == null ? '--' : `Lluvia ${num(p, 0)} %`);
   caja.replaceChildren(
-    nodo('h2', '', 'Manizales ahora, según Open-Meteo'),
+    nodo('h2', '', `${LUGAR} ahora, según Open-Meteo`),
     nodo('div', 'portada-cielo-ahora', nodo('span', '', a.emoji),
       nodo('span', '', `${num(a.temp, 1)} °C, ${a.texto.toLowerCase()}`)),
     nodo('div', 'portada-datos',
@@ -501,7 +501,7 @@ function tablaCalidad(j) {
   return [nodo('div', 'tabla-marco', t), nodo('p', 'nota', `Medido con ${num(en.horas_prueba, 0)} horas posteriores a ` +
     `${en.hasta} que el modelo no vio, en una estación distinta de aquella con la que aprendió. ` +
     `La temperatura real cayó dentro del rango entre ${Math.min(...cob)} % y ${Math.max(...cob)} % ` +
-    'de las veces. Todavía no se ha podido comprobar con LUNA: tiene muy pocos datos.')];
+    'de las veces. Todavía no se ha podido comprobar con consolas como LUNA: tienen muy pocos datos.')];
 }
 
 function pintarPrediccion(j) {
@@ -533,6 +533,7 @@ function pintarPrediccion(j) {
 }
 
 async function cargarPrediccion() {
+  if (!$('prediccion')) return;      // esta consola usa solo Open-Meteo
   try { pintarPrediccion(await pedir(api('prediccion'))); } catch (e) {
     $('prediccion').textContent = 'No se pudo calcular la predicción.';
   }

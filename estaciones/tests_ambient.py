@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone as dt_utc
 from unittest.mock import patch
 
 from django.core.cache import cache
-from django.test import TestCase
+from django.test import Client, TestCase
 from django.utils import timezone
 
 from estaciones.models import ConsolaAmbient, Estacion, Lectura
@@ -500,10 +500,155 @@ class SoloLecturaTest(TestCase):
             for ruta in ("/admin/", "/api/v1/estaciones/datos/",
                          "/weatherstation/updateweatherstation.php?tempf=70"):
                 self.assertEqual(self.client.get(ruta).status_code, 404, ruta)
-            self.assertEqual(self.client.post(
-                "/api/v1/estaciones/datos/").status_code, 404)
+            for ruta in ("estaciones/datos/", "ambient/consolas/crear/",
+                         "ambient/consolas/editar/",
+                         "ambient/consolas/eliminar/"):
+                self.assertEqual(self.client.post(
+                    "/api/v1/" + ruta).status_code, 404, ruta)
+            self.assertNotContains(self.client.get("/ambient/"),
+                                   'id="agregar"')
             for ruta in ("/ambient/", "/ambient/?consola=LUNA",
                          "/api/v1/ambient/consolas/"):
                 self.assertNotContains(self.client.get(ruta),
                                        "192.168.137.245")
         self.assertEqual(Lectura.objects.count(), 0)
+
+
+class GestionConsolasTest(TestCase):
+    """Agregar, editar, eliminar y probar consolas desde el panel."""
+
+    BASE = "/api/v1/ambient/consolas/"
+    DATOS = {"device_id": "SOL", "nombre": "Sol", "umbral_min": "30",
+             "prediccion": "propia"}
+
+    def setUp(self):
+        cache.clear()
+        ambient_vistas._ALCANZABLE_CACHE.clear()
+        self.luna = ConsolaAmbient.objects.create(
+            device_id="LUNA", nombre="LUNA", estacion=estacion_ambient(),
+            ip_origen="192.168.137.245", ultimo_reporte=timezone.now())
+        Lectura.objects.create(estacion=self.luna.estacion,
+                               timestamp=timezone.now(), temperatura=20)
+
+    def _post(self, accion, datos=None, consola="", **extra):
+        return self.client.post(f"{self.BASE}{accion}/?consola={consola}",
+                                datos or {}, **extra)
+
+    def _reporta(self, ident):
+        return self.client.get("/weatherstation/updateweatherstation.php",
+                               {"ID": ident, "tempf": "68", "dateutc": "now"})
+
+    def test_crear_y_recibir_en_su_propia_estacion(self):
+        r = self._post("crear", {**self.DATOS, "ip": "192.168.1.50"})
+        self.assertTrue(r.json()["ok"], r.content)
+        sol = ConsolaAmbient.objects.get(pk="SOL")
+        self.assertEqual((sol.estacion_id, sol.umbral_min), (100, 30))
+        self._reporta("SOL")
+        self.assertEqual(sol.estacion.lecturas.count(), 1)
+        self.assertEqual(self.luna.estacion.lecturas.count(), 1)
+
+    def test_rechaza_datos_invalidos(self):
+        for cambio, campo in (
+                ({"device_id": "LUNA"}, "device_id"),
+                ({"device_id": "luna"}, "device_id"),
+                ({"device_id": "a b"}, "device_id"),
+                ({"nombre": ""}, "nombre"),
+                ({"ip": "8.8.8.8"}, "ip"), ({"ip": "127.0.0.1"}, "ip"),
+                ({"umbral_min": "0"}, "umbral_min"),
+                ({"latitud": "5"}, "longitud"),
+                ({"latitud": "4.6", "longitud": "-74.1",
+                  "lugar": "Bogota"}, "prediccion")):
+            r = self._post("crear", {**self.DATOS, **cambio})
+            self.assertEqual(r.status_code, 400, cambio)
+            self.assertIn(campo, r.json()["errores"], cambio)
+        self.assertEqual(ConsolaAmbient.objects.count(), 1)
+
+    def test_editar_solo_cambia_esa_consola(self):
+        ultimo = self.luna.ultimo_reporte
+        r = self._post("editar", {
+            **self.DATOS, "device_id": "OTRA", "nombre": "Luna 2",
+            "ip": "192.168.1.9", "prediccion": "openmeteo", "lugar": "Bogota",
+            "latitud": "4.6", "longitud": "-74.1"}, "LUNA")
+        self.assertTrue(r.json()["ok"], r.content)
+        self.luna.refresh_from_db()
+        self.assertEqual((self.luna.nombre, self.luna.ultimo_reporte),
+                         ("Luna 2", ultimo))
+        self.assertFalse(ConsolaAmbient.objects.filter(pk="OTRA").exists())
+        with patch("estaciones.pronostico.consultar_tarjetas",
+                   return_value={}) as om:
+            self.client.get("/api/v1/ambient/pronostico/?consola=LUNA")
+        om.assert_called_once_with(lat=4.6, lon=-74.1)
+        j = self.client.get("/api/v1/ambient/prediccion/?consola=LUNA").json()
+        self.assertEqual(j["motivo"], "desactivada")
+        html = self.client.get("/ambient/?consola=LUNA").content.decode()
+        self.assertIn("Pronóstico para Bogota", html)
+        self.assertNotIn('id="prediccion"', html)
+
+    def test_editar_con_la_ip_que_registro_el_servidor(self):
+        self._reporta("LUNA")               # llega desde 127.0.0.1
+        r = self._post("editar", {**self.DATOS, "ip": "127.0.0.1"}, "LUNA")
+        self.assertTrue(r.json()["ok"], r.content)
+
+    def test_umbral_propio_de_cada_consola(self):
+        self.luna.ultimo_reporte = timezone.now() - timedelta(minutes=20)
+        for umbral, en_linea in ((10, False), (30, True)):
+            self.luna.umbral_min = umbral
+            self.assertEqual(
+                ambient_vistas.resumen_consola(self.luna)["en_linea"], en_linea)
+            self.assertEqual(ambient_vistas.estado_red(
+                self.luna, sondear=False)[0], en_linea)
+
+    def test_eliminar_conservando_y_recuperar(self):
+        j = self._post("eliminar", {"borrar_datos": "0"}, "LUNA").json()
+        self.assertEqual(j["lecturas_conservadas"], 1)
+        self.assertEqual(self.client.get(self.BASE).json()["n"], 0)
+        self.assertContains(self.client.get("/ambient/?consola=LUNA"),
+                            "No hay ninguna consola")
+        self.assertEqual(self._reporta("LUNA").status_code, 403)
+        self.assertEqual(Lectura.objects.count(), 1)
+        j = self._post("crear", {**self.DATOS, "device_id": "LUNA"}).json()
+        self.assertTrue(j["recuperada"])
+        self.luna.refresh_from_db()
+        self.assertEqual((self.luna.activa, self.luna.estacion_id), (True, 99))
+
+    def test_borrar_todo_pide_confirmar_y_no_toca_otras(self):
+        nubia = Estacion.objects.create(codigo=24, nombre="La Nubia",
+                                        campus="x")
+        Lectura.objects.create(estacion=nubia, timestamp=timezone.now(),
+                               temperatura=15)
+        r = self._post("eliminar", {"borrar_datos": "1"}, "LUNA")
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(Lectura.objects.count(), 2)
+        r = self._post("eliminar", {"borrar_datos": "1",
+                                    "confirmar": "LUNA"}, "LUNA")
+        self.assertEqual(r.json()["lecturas_borradas"], 1)
+        self.assertEqual(list(Estacion.objects.values_list(
+            "codigo", flat=True)), [24])
+        self.assertEqual(nubia.lecturas.count(), 1)
+
+    def test_probar(self):
+        self._post("crear", {**self.DATOS, "ip": "192.168.137.245"})
+        with patch.object(ambient_vistas, "_tcp_responde", return_value=True):
+            j = self.client.get(self.BASE + "probar/?consola=SOL").json()
+        self.assertEqual((j["reporta"], j["responde"], j["otra"]),
+                         (False, True, "LUNA"))
+        self.assertEqual(j["servidor"], "192.168.137.1")
+        self.assertTrue(j["servidor_aceptado"])
+        self._reporta("SOL")
+        j = self.client.get(self.BASE + "probar/?consola=SOL").json()
+        self.assertTrue(j["reporta"])
+
+    def test_solo_desde_este_pc_y_con_csrf(self):
+        otro = {"REMOTE_ADDR": "192.168.137.50"}
+        for accion in ("crear", "editar", "eliminar"):
+            r = self._post(accion, self.DATOS, "LUNA", **otro)
+            self.assertEqual(r.status_code, 403, accion)
+        self.assertEqual(self.client.get(
+            self.BASE + "probar/?consola=LUNA", **otro).status_code, 403)
+        self.assertNotContains(self.client.get("/ambient/", **otro),
+                               'id="agregar"')
+        self.assertContains(self.client.get("/ambient/"), 'id="agregar"')
+        estricto = Client(enforce_csrf_checks=True)
+        self.assertEqual(estricto.post(
+            self.BASE + "eliminar/?consola=LUNA").status_code, 403)
+        self.assertTrue(ConsolaAmbient.objects.get(pk="LUNA").activa)

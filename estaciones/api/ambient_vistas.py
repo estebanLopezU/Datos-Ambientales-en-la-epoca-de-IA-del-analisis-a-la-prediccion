@@ -28,7 +28,8 @@ from estaciones.models import ConsolaAmbient, Lectura
 
 logger = logging.getLogger(__name__)
 
-# Minutos sin reportar para considerar una consola fuera de linea.
+# Minutos sin reportar para considerarla fuera de linea (valor inicial; cada
+# consola puede tener el suyo).
 UMBRAL_OFFLINE_MIN = 10
 
 # --- sondeo de red (¿la consola sigue conectada aunque no Reporte?) --------
@@ -54,7 +55,11 @@ def ambient_recibir(request):
 
     campos, advertencias = traducir_ambient(params)
 
-    est = estacion_de_consola(dispositivo_desde_params(params))
+    device_id = dispositivo_desde_params(params)
+    if ConsolaAmbient.objects.filter(pk=device_id, activa=False).exists():
+        return HttpResponse("consola eliminada en el panel\n", status=403,
+                            content_type="text/plain")
+    est = estacion_de_consola(device_id)
     if est is None:
         return HttpResponse("demasiadas consolas registradas\n", status=403,
                             content_type="text/plain")
@@ -104,6 +109,18 @@ def _registrar_consola(request, params, est, detalle):
     consola.save(update_fields=[*cambios.keys()])
 
 
+def lugar_consola(consola):
+    """Donde esta instalada; sin coordenadas se usa Manizales."""
+    est = consola.estacion
+    con_punto = (est is not None and est.latitud is not None
+                 and est.longitud is not None)
+    return {
+        "lugar": est.campus if est is not None else "",
+        "latitud": float(est.latitud) if con_punto else None,
+        "longitud": float(est.longitud) if con_punto else None,
+    }
+
+
 def resumen_consola(consola):
     """Ficha de una consola para el panel de red."""
     ahora = timezone.now()
@@ -111,7 +128,7 @@ def resumen_consola(consola):
     en_linea = False
     if consola.ultimo_reporte is not None:
         hace_seg = int((ahora - consola.ultimo_reporte).total_seconds())
-        en_linea = hace_seg <= UMBRAL_OFFLINE_MIN * 60
+        en_linea = hace_seg <= consola.umbral_min * 60
     resumen = {"temperatura": None, "humedad_relativa": None,
                "velocidad_viento": None, "timestamp": None}
     if consola.estacion_id is not None:
@@ -133,6 +150,9 @@ def resumen_consola(consola):
                             if consola.ultimo_reporte else None),
         "ip_origen": None if settings.SOLO_LECTURA else consola.ip_origen,
         "software": consola.software,
+        "umbral_min": consola.umbral_min,
+        "prediccion": consola.prediccion,
+        **lugar_consola(consola),
         **resumen,
     }
 
@@ -140,7 +160,8 @@ def resumen_consola(consola):
 @require_GET
 def ambient_consolas(request):
     """GET /api/v1/ambient/consolas/ — inventario de consolas en red."""
-    consolas = ConsolaAmbient.objects.filter(activa=True)
+    consolas = (ConsolaAmbient.objects.select_related("estacion")
+                .filter(activa=True))
     return JsonResponse({
         "ok": True,
         "umbral_offline_min": UMBRAL_OFFLINE_MIN,
@@ -169,7 +190,8 @@ _LECTURAS_PARA_AUSENTES = 500
 def consola_pedida(request):
     """La consola de ?consola=ID; sin parametro, la de la estacion 99."""
     device_id = (request.GET.get("consola") or "").strip()
-    consolas = ConsolaAmbient.objects.select_related("estacion")
+    consolas = (ConsolaAmbient.objects.select_related("estacion")
+                .filter(activa=True))
     if device_id:
         return consolas.filter(pk=device_id).first()
     return (consolas.filter(estacion_id=AMBIENT_CODIGO).first()
@@ -221,7 +243,7 @@ def estado_consola(consola, sondear=True):
         # Edad (s) calculada en el SERVIDOR, sin depender del reloj del
         # visitante.
         "hace_seg": int((timezone.now() - ultima.timestamp).total_seconds()),
-        "umbral_offline_min": UMBRAL_OFFLINE_MIN,
+        "umbral_offline_min": consola.umbral_min,
         **{k: getattr(ultima, k) for k in (*_COLUMNAS, "precipitacion")},
         "rumbo": clima.rumbo(ultima.direccion_viento),
         "sensacion": clima.sensacion(
@@ -358,16 +380,22 @@ def ambient_csv(request):
 @require_GET
 def ambient_pronostico(request):
     """
-    GET /api/v1/ambient/pronostico/ — ahora, 12 horas y 7 dias (Open-Meteo).
+    GET /api/v1/ambient/pronostico/?consola=ID — ahora, 12 horas y 7 dias.
 
-    No depende de la consola. Cache de 30 min; sin internet responde
+    Open-Meteo, para el lugar de la consola (Manizales si no tiene). Cache de 30 min; sin internet responde
     ok:false y el panel lo dice sin romper lo demas.
     """
-    clave = "ambient_pronostico_v3"
+    consola = consola_pedida(request)
+    lugar = lugar_consola(consola) if consola else {}
+    punto = {}
+    if lugar.get("latitud") is not None:
+        punto = {"lat": round(lugar["latitud"], 3),
+                 "lon": round(lugar["longitud"], 3)}
+    clave = "ambient_pronostico_v3" + "".join(f"_{v}" for v in punto.values())
     datos = cache.get(clave)
     if datos is None:
         try:
-            datos = pronostico.consultar_tarjetas()
+            datos = pronostico.consultar_tarjetas(**punto)
         except Exception:
             logger.warning("Open-Meteo no respondio", exc_info=True)
             return JsonResponse({"ok": False, "mensaje": "sin conexion con Open-Meteo"})
@@ -383,6 +411,9 @@ def ambient_prediccion(request):
     if consola is None or consola.estacion_id is None:
         return JsonResponse({"ok": True, "disponible": False,
                              "motivo": "sin-datos", "predicciones": []})
+    if consola.prediccion != ConsolaAmbient.PREDICCION_PROPIA:
+        return JsonResponse({"ok": True, "disponible": False,
+                             "motivo": "desactivada", "predicciones": []})
     return JsonResponse(predecir(consola.estacion_id))
 
 
@@ -449,7 +480,7 @@ def estado_red(consola, ahora=None, sondear=True):
         return False, "nunca", None
     ahora = ahora or timezone.now()
     hace = int((ahora - consola.ultimo_reporte).total_seconds())
-    if hace <= UMBRAL_OFFLINE_MIN * 60:
+    if hace <= consola.umbral_min * 60:
         return True, "reporte", hace
     alcanzable = _alcanzable(consola.ip_origen, sondear)
     if alcanzable is True:

@@ -58,14 +58,61 @@ ol li { margin: 6px 0; }
 
 /* Lista de consolas */
 .consolas { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); gap: 14px; margin-bottom: 18px; }
-.consola { display: block; color: inherit; text-decoration: none; margin: 0; transition: border-color .2s, transform .2s; }
-.consola:hover { border-color: var(--primario); transform: translateY(-2px); }
+.consola { position: relative; display: flex; flex-direction: column; margin: 0; transition: border-color .2s; }
+.consola:hover { border-color: var(--primario); }
+.consola h2 { min-width: 0; overflow-wrap: anywhere; }
+.consola h2 a { color: inherit; text-decoration: none; }
+/* Toda la tarjeta abre la consola; los botones quedan por encima. */
+.consola h2 a::after { content: ""; position: absolute; inset: 0; border-radius: var(--radio); }
+.consola .acciones { position: relative; margin-top: auto; padding-top: 16px; justify-content: flex-start; }
 .consola .titulo { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px; }
 .consola p { color: var(--texto-suave); }
 .consola .datos { display: flex; gap: 6px 22px; flex-wrap: wrap; margin-top: 12px; color: var(--texto-suave); }
 .consola .datos b { color: var(--texto); }
 
+/* Agregar, editar, eliminar y probar */
+.acciones { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.principal-boton { background: var(--primario); border-color: var(--primario); color: var(--sobre-primario); font-weight: 600; }
+.principal-boton:hover:not(:disabled) { color: var(--sobre-primario); filter: brightness(1.1); }
+.peligro { border-color: var(--mal); color: var(--mal); font-weight: 600; }
+.peligro:hover:not(:disabled) { border-color: var(--mal); color: var(--mal); background: var(--alto); }
+dialog {
+  width: min(620px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto; padding: 24px;
+  border: 1px solid var(--borde); border-radius: var(--radio); background: var(--panel); color: var(--texto);
+}
+dialog::backdrop { background: rgba(10, 20, 14, .55); }
+dialog h2 { font-size: 1.25rem; overflow-wrap: anywhere; }
+dialog h3 { font-size: 1rem; margin-top: 6px; }
+dialog .acciones { margin-top: 20px; }
+#form-consola { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 16px; align-items: start; }
+#form-consola > :is(h2, h3, .acciones, .campo-ancho, .campo-lugar, .campo-prediccion) { grid-column: 1 / -1; }
+#form-consola .acciones { margin-top: 4px; }
+.campo label { display: block; font-size: .9rem; font-weight: 600; margin-bottom: 5px; }
+.campo :is(input, select) {
+  width: 100%; min-height: 40px; padding: 7px 11px; border-radius: 10px;
+  border: 1px solid var(--borde-claro); background: var(--bg); color: var(--texto);
+}
+.campo :is(input, select)[aria-invalid] { border-color: var(--mal); }
+.campo input:disabled { opacity: .65; }
+.campo .nota { margin-top: 5px; }
+.error { color: var(--mal); font-size: .88rem; }
+.error:not(:empty) { margin-top: 5px; }
+.error.campo-ancho:empty { display: none; }
+.opcion { display: flex; gap: 11px; padding: 13px 14px; margin-top: 12px; border: 1px solid var(--borde); border-radius: 12px; cursor: pointer; font-size: .92rem; color: var(--texto-suave); }
+.opcion b { color: var(--texto); }
+.opcion:has(:checked) { border-color: var(--primario); }
+.opcion input { margin-top: 4px; accent-color: var(--primario); }
+#caja-confirmar { margin-top: 14px; }
+.pasos { list-style: none; margin: 14px 0; padding: 0; display: grid; gap: 10px; }
+.pasos li { display: flex; gap: 10px; align-items: baseline; }
+#pro-guia dl { display: grid; grid-template-columns: auto 1fr; gap: 7px 16px; margin: 10px 0; font-size: .92rem; }
+#pro-guia dt { color: var(--texto-suave); }
+#pro-guia dd { margin: 0; }
+
 @media (max-width: 760px) {
+  dialog { padding: 18px; }
+  #form-consola { grid-template-columns: minmax(0, 1fr); }
+
   .graficas { grid-template-columns: minmax(0, 1fr); }
   .zona .tarjetas { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .tarjeta .cifra { font-size: 1.6rem; }

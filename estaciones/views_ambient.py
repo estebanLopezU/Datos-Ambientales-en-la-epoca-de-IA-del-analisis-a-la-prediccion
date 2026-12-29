@@ -4,8 +4,9 @@ from django.conf import settings
 from django.shortcuts import render
 
 from estaciones.api.ambient_vistas import (
-    UMBRAL_OFFLINE_MIN, estado_consola, resumen_consola,
+    estado_consola, lugar_consola, resumen_consola,
 )
+from estaciones.api.ambient_gestion import ConsolaForm, puede_gestionar
 from estaciones.estaticos import version_estaticos
 from estaciones.models import ConsolaAmbient
 
@@ -19,13 +20,15 @@ def ambient(request):
     """
     device_id = (request.GET.get("consola") or "").strip()
     consola = (ConsolaAmbient.objects.select_related("estacion")
-               .filter(pk=device_id).first() if device_id else None)
+               .filter(pk=device_id, activa=True).first() if device_id else None)
     if consola is None:
         return render(request, "ambient_red.html", {
             "inicial": [resumen_consola(c) for c in
-                        ConsolaAmbient.objects.filter(activa=True)],
+                        ConsolaAmbient.objects.select_related("estacion")
+                        .filter(activa=True)],
             "no_encontrada": device_id,
-            "umbral_min": UMBRAL_OFFLINE_MIN,
+            "gestion": puede_gestionar(request),
+            "formulario": ConsolaForm(),
             "version_estaticos": version_estaticos(),
         })
     return render(request, "ambient_consola.html", {
@@ -34,6 +37,9 @@ def ambient(request):
         "inicial": estado_consola(consola, sondear=False),
         "solo_lectura": settings.SOLO_LECTURA,
         "diagnostico": consola.diagnostico,
-        "umbral_min": UMBRAL_OFFLINE_MIN,
+        "gestion": puede_gestionar(request),
+        "lugar": (consola.estacion.campus
+                  if lugar_consola(consola)["latitud"] is not None
+                  else "Manizales"),
         "version_estaticos": version_estaticos(),
     })
