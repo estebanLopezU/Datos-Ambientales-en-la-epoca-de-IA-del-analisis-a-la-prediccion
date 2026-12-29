@@ -7,8 +7,8 @@ pesa ~1.1 GB (4.8 millones de lecturas desde 2002), asi que esta copia
 usa dos niveles de resolucion para que EL RANGO COMPLETO 2002-2026 se vea
 en la demo:
 
-  * ultimos N dias (por defecto 90): crudos, tal cual.
-  * todo lo anterior (2002 -> hoy-N): UNA lectura por hora y estacion
+  * ultimos N dias de cada estacion (por defecto 90): crudos, tal cual.
+  * todo lo anterior (desde 2002): UNA lectura por hora y estacion
     (la primera fila real de esa hora). ~420k filas en vez de 4.7
     millones: el dashboard muestra toda la serie historica.
 
@@ -93,13 +93,13 @@ def main():
         "SELECT COUNT(*) FROM estaciones_lectura WHERE timestamp < ?",
         (corte,)).fetchone()[0]
     print(f"lecturas historicas a muestrear: {n_pre}")
-    # Las consolas Ambient (LUNA) tienen pocos dias de datos y pueden pasar
-    # meses apagadas: se conservan crudos los ultimos N dias que SI midieron.
+    # Una estacion o consola puede pasar meses sin enviar datos: se conservan
+    # crudos los N dias anteriores a SU ultima lectura, no solo los de hoy.
     crudo = "timestamp >= ?"
     args_crudo = [corte]
     for cod, desde in cur.execute(
             "SELECT estacion_id, datetime(MAX(timestamp), ?)"
-            " FROM estaciones_lectura WHERE estacion_id >= 99"
+            " FROM estaciones_lectura"
             " GROUP BY estacion_id", (f"-{DIAS} days",)).fetchall():
         crudo += " OR (estacion_id = ? AND timestamp >= ?)"
         args_crudo += [cod, desde]
