@@ -1,0 +1,1 @@
+{% if publicacion %}<p class="publicacion">Datos publicados el {{ publicacion.publicado|date:"j \d\e F \d\e Y"|lower }} a las {{ publicacion.publicado|date:"G:i" }}.{% if publicacion.cada_min %} Cada {{ publicacion.cada_min }} minutos se revisa si hay datos nuevos y se publican.{% endif %}</p>{% endif %}

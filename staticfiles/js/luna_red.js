@@ -29,7 +29,7 @@ function pintar(lista) {
     const t = nodo('div', 'titulo');
     const estado = nodo('span', 'estado');
     estado.append(nodo('span', 'punto ' + (c.en_linea ? 'vivo' : c.ultimo_reporte ? 'muerto' : 'viejo')),
-      c.en_linea ? 'En vivo' : c.ultimo_reporte ? 'Desconectada' : 'Esperando datos');
+      c.en_linea ? (c.copia ? 'Enviando datos' : 'En vivo') : c.ultimo_reporte ? 'Desconectada' : 'Esperando datos');
     t.append(h, estado);
     const fecha = c.timestamp && new Date(c.timestamp).toLocaleString('es-CO',
       { timeZone: 'America/Bogota', dateStyle: 'long', timeStyle: 'short' });

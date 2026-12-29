@@ -140,15 +140,17 @@ El proyecto usa **dos bases de datos SQLite**, una local y otra optimizada para 
 ```
 [Sistema local] → POST /api/v1/estaciones/datos/ → db.sqlite3
                      ↓
-              [Task Scheduler / script]
+              [tarea programada / sync_db_vercel.ps1]
                      ↓
-              python scripts/crear_db_vercel.py 90   (regenera db_vercel.sqlite3)
-                     ↓
-              vercel deploy --prod --yes               (subió a Vercel)
+              python manage.py publicar   (si hay algo nuevo:
+                     ↓                     copia de la base + vercel deploy)
+              climaunal.vercel.app
 ```
 
-- `scripts/sync_db_vercel.ps1`: comando completo (regenera DB + deploy en Vercel).
-- Ejecutar periódicamente (task scheduler cada 30 min) para que el panel público muestre LUNA en línea.
+- `scripts/sync_db_vercel.ps1`: publica ahora mismo.
+- `python manage.py publicar --revisar`: dice si hay algo nuevo por publicar.
+
+Para que se haga solo: [Instalar en el servidor de la universidad](#instalar-en-el-servidor-de-la-universidad).
 
 #### 4. Archivos ignorados en `.gitignore`
 
@@ -356,123 +358,89 @@ real, incluida LUNA. Requiere `cloudflared` (`winget install Cloudflare.cloudfla
 - Funciona mientras el PC y los dos servidores esten encendidos.
 - El enlace cambia cada vez. Para uno fijo hace falta un dominio en Cloudflare.
 
-## Panel publico en Vercel (LUNA / estacion 99)
+## Panel publico en Vercel
 
-El dashboard publico vive en `https://climaunal.vercel.app/ambient/?consola=LUNA`
-y muestra los datos de la consola **LUNA** (estacion 99, Ambient experimentoUN).
+`https://climaunal.vercel.app/` es una **copia**: Vercel no recibe datos de las
+consolas, muestra los que habia al publicar. Arriba dice cuando se publico.
 
-### Requisitos para que LUNA aparezca EN LINEA
+- Publicar ahora: `.\scripts\sync_db_vercel.ps1` (o `python manage.py publicar --forzar`).
+- Ver si hay algo nuevo: `python manage.py publicar --revisar`.
+- La copia pesa ~96 MB (limite de Vercel: 500 MB) y conserva 2002-2026: los
+  ultimos 90 dias con datos de cada estacion completos y, antes, una lectura por
+  hora.
 
-El badge **EN LINEA / OFFLINE** no indica si LUNA esta fisicamente conectada a la red,
-sino si el servidor recibio una lectura **en los ultimos 10 minutos**
-(`UMBRAL_OFFLINE_MIN = 10`).
-
-Para que el panel publico muestre **EN LINEA**, tres cosas deben cumplirse a la vez:
-
-1. **Servidor local encendido** en `0.0.0.0:5000`
-   - Puerto unico para la consola Ambient (el receptor escucha ahi).
-   - Arranque: `.\\scripts\\05_arrancar_servidor.ps1`
-
-2. **LUNA enviando datos** al servidor local
-   - Configurar la consola en Custom Server:
-     - IP `192.168.137.1`, puerto `5000`,
-     - path `/weatherstation/updateweatherstation.php`, protocolo Wunderground.
-   - LUNA debe reportar periodicamente (cada 5-15 min recomendado).
-   - Si LUNA entra en modo ahorro (low-power / quick-sleep), deja de reportar y el badge pasa a OFFLINE.
-
-3. **Deploy actualizado en Vercel**
-   - El panel publico sirve los datos de `db_vercel.sqlite3`, no de la DB local en tiempo real.
-   - Para reflejar datos recientes hay que regenerar la DB y desplegar.
-
-### Regenerar DB y desplegar (manual)
-
-```powershell
-# 1) Crear db_vercel.sqlite3 con ultimos 90 dias crudos + historia horaria
-python scripts/crear_db_vercel.py 90
-
-# 2) Desplegar a Vercel (produccion)
-vercel deploy --prod --yes
-```
-
-El script conserva el rango completo **2002-2026** dentro del limite de 500 MB de Vercel:
-- Ultimos 90 dias: crudos (resolucion total).
-- Historia anterior (2002 -> hoy-90d): una lectura por hora y estacion (~420k filas).
-
-Resultado verificado: `db_vercel.sqlite3` ~91.6 MB, 450.568 lecturas.
-
-El panel consulta el estado solo (cada 15 s en vivo, cada 30 s desconectada);
-no hace falta recargar.
-
-## Automatizacion: mantener el panel publico actualizado sin intervention manual
-
-Vercel es serverless y no recibe datos directamente de LUNA (LUNA reporta al servidor local).
-Para que el panel publico refleje datos recientes de forma automatica, se puede programar
-el **Task Scheduler de Windows** para que regenerue `db_vercel.sqlite3` y haga deploy
-periodicamente.
-
-### Script de sincronizacion: `scripts/sync_db_vercel.ps1`
-
-```powershell
-# -*- coding: utf-8 -*-
-# Sincroniza db_vercel.sqlite3 con db.sqlite3 y despliega a Vercel
-# Ejecutar periodicamente desde Task Scheduler de Windows
-
-$ErrorActionPreference = "Stop"
-$proyecto = Split-Path -Parent $PSScriptRoot
-Set-Location $proyecto
-
-Write-Host "=== Sincronizando DB para Vercel ===" -ForegroundColor Cyan
-Write-Host "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')" -ForegroundColor Gray
-
-# 1) Regenerar db_vercel.sqlite3 (ultimos 90 dias crudos + historia horaria)
-Write-Host "Regenerando db_vercel.sqlite3..." -ForegroundColor Yellow
-python scripts/crear_db_vercel.py 90
-if ($LASTEXITCODE -ne 0) {
-    Write-Host "ERROR al regenerar la DB" -ForegroundColor Red
-    exit 1
-}
-Write-Host "DB regenerada OK" -ForegroundColor Green
-
-# 2) Desplegar a Vercel
-Write-Host "Desplegando a Vercel..." -ForegroundColor Yellow
-vercel deploy --prod --yes
-if ($LASTEXITCODE -ne 0) {
-    Write-Host "ERROR al desplegar a Vercel" -ForegroundColor Red
-    exit 1
-}
-Write-Host "Deploy OK" -ForegroundColor Green
-
-Write-Host "=== Sincronización completada ===" -ForegroundColor Cyan
-```
-
-### Configurar Task Scheduler de Windows
-
-1. Abrir **Programador de tareas** (`taskschd.msc`).
-2. **Crear tarea basica**:
-   - Nombre: `Sync DB Vercel - Est Campus`
-   - Desactivador: Diario.
-   - Accion: Iniciar un programa.
-   - Programa: `powershell.exe`
-   - Argumentos: `-ExecutionPolicy Bypass -File "<carpeta del proyecto>\scripts\sync_db_vercel.ps1"`
-3. En **Propiedades de la tarea**:
-   - Pestaña **Desactivadores** -> Editar -> **Repetir tarea cada**: 30 minutos, durante: Indefinidamente.
-   - Pestaña **Condiciones** -> Desmarcar "Iniciar la tarea solo si el equipo esta conectado a la corriente" (para portatil).
-   - Pestaña **Configuración** -> "Si la tarea falla, reiniciar cada: 1 minuto, Intentar: 3 veces".
-
-### Flujo automatizado
-
-| Cada 30 min | Qué ocurre |
+| Estado de una consola | Que significa |
 |---|---|
-| Servidor local | Recibe datos de LUNA en `db.sqlite3` |
-| Task Scheduler | Ejecuta `sync_db_vercel.ps1` |
-| Script | Regenera `db_vercel.sqlite3` con datos actualizados |
-| Script | Hace `vercel deploy --prod --yes` |
-| Panel publico | Muestra LUNA **EN LINEA** con los datos más recientes |
+| En vivo | Envio datos dentro de su limite (10 min, se cambia en **Editar**) |
+| Enviando datos | En la copia publica: los enviaba cuando se publico |
+| Encendida, sin enviar datos | Responde en la red, pero no llegan lecturas |
+| Desconectada / Esperando datos | Dejo de enviar / nunca ha enviado |
 
-> Nota: el servidor local y LUNA deben estar activos para que haya datos que sincronizar.
-> Si cualquiera falla, el panel publico mostra OFFLINE hasta que se restablezca.
+## Instalar en el servidor de la universidad
 
----
+El PC de desarrollo solo sirve para programar. El servidor recibe los datos de
+las consolas y publica en Vercel cada 30 minutos.
+
+**1. Proyecto y base de datos.** Clonar el repositorio y restaurar la base como en
+[Respaldo del historico completo](#respaldo-del-historico-completo-github-releases).
+
+**2. Receptor de datos (puerto 5000).** En `ALLOWED_HOSTS` va la direccion del
+servidor; esa misma direccion se pone en el *Custom Server* de cada consola.
+
+```powershell
+# Windows
+$env:ALLOWED_HOSTS = "IP_DEL_SERVIDOR"; .\scripts\05_arrancar_servidor.ps1
+```
+```bash
+# Linux
+python3.12 -m venv ~/venv && ~/venv/bin/pip install -r requirements.txt
+~/venv/bin/python manage.py migrate
+ALLOWED_HOSTS=IP_DEL_SERVIDOR ~/venv/bin/python manage.py runserver 0.0.0.0:5000
+```
+
+> Este puerto recibe datos sin clave y corre en modo desarrollo: debe quedar
+> solo en la red interna, nunca abierto a internet.
+
+Las consolas se agregan y editan desde el propio servidor. Sin pantalla, desde
+otro PC: `ssh -L 5000:127.0.0.1:5000 usuario@servidor` y abrir
+`http://127.0.0.1:5000/ambient/`.
+
+**3. Publicacion automatica cada 30 minutos.** Una sola vez, con Node.js instalado:
+
+```bash
+npm install -g vercel
+vercel login
+vercel link        # elegir el proyecto climaunal
+```
+```powershell
+.\scripts\publicacion_automatica.ps1       # Windows, como administrador
+```
+```bash
+PYTHON=~/venv/bin/python bash scripts/publicacion_automatica.sh    # Linux
+```
+
+- Cada 30 minutos revisa y publica **solo si** hay lecturas, consolas o codigo
+  nuevos. La pagina publica lo indica.
+- Otro intervalo: `-Minutos 15` en Windows, `15` en Linux (10, 15, 20, 30 o 60).
+- Quitarla: `-Quitar` en Windows, `quitar` en Linux.
+- Registro: `logs/publicar.log`. Si falla, reintenta en la siguiente revision.
+- Se detiene si hay cambios de codigo sin commit.
+- Si el servidor no tiene navegador para `vercel login`, sirve la variable de
+  entorno `VERCEL_TOKEN`. No guardarla en el repositorio.
+
+> Activarla en **un solo equipo** y no publicar desde otro: cada publicacion
+> reemplaza la anterior y taparia los datos del servidor.
+
+**4. Opcional: verlo en vivo en el propio servidor.** Si la universidad le da una
+direccion publica, Vercel sobra. Se publica este segundo proceso, de solo lectura
+(sin admin, sin recepcion de datos y sin escribir en la base), y no el puerto 5000:
+
+```bash
+ESTCAMPUS_TUNEL=1 ALLOWED_HOSTS=clima.ejemplo.edu.co \
+  ~/venv/bin/python -m waitress --listen=127.0.0.1:5001 est_campus.wsgi:application
+```
+
+Delante va el servidor web de la universidad (nginx, Apache o IIS) con HTTPS.
 
 ## Endpoints del panel Ambient (Vercel)
 
@@ -520,6 +488,8 @@ Write-Host "=== Sincronización completada ===" -ForegroundColor Cyan
 | `estaciones/api/ambient_vistas.py` | APIs del panel Ambient (incluye `hace_seg` y `umbral_offline_min`). |
 | `estaciones/templates/ambient_consola.html` | Panel de LUNA (con `static/js/luna.js` y `static/css/luna.css`). |
 | `scripts/crear_db_vercel.py` | Genera la DB ligera para Vercel (rango 2002-2026, <500 MB). |
-| `scripts/sync_db_vercel.ps1` | Sincroniza DB y despliega a Vercel (para Task Scheduler). |
+| `scripts/sync_db_vercel.ps1` | Publica ahora en Vercel. |
+| `scripts/publicacion_automatica.ps1` / `.sh` | Activa la publicacion cada 30 minutos (Windows / Linux). |
+| `estaciones/management/commands/publicar.py` | Revisa si hay cambios, arma la copia y publica. |
 | `scripts/05_arrancar_servidor.ps1` | Arranca el servidor local en puerto 5000. |
 
