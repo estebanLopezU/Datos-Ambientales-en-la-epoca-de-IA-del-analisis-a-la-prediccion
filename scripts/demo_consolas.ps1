@@ -22,5 +22,5 @@ if ($LASTEXITCODE -ne 0) { exit 1 }
 & $venvPy manage.py consolas_prueba
 if ($LASTEXITCODE -ne 0) { exit 1 }
 Write-Host ""
-Write-Host "Abre http://127.0.0.1:5001/predictor/?tipo=consolas" -ForegroundColor Green
-& $venvPy manage.py runserver 127.0.0.1:5001
+Write-Host "Abre http://127.0.0.1:5002/predictor/?tipo=consolas" -ForegroundColor Green
+& $venvPy manage.py runserver 127.0.0.1:5002

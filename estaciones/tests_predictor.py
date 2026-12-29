@@ -8,6 +8,7 @@ import importlib
 import io
 import json
 import math
+import sqlite3
 import threading
 import urllib.error
 from datetime import timedelta
@@ -16,11 +17,12 @@ from unittest.mock import patch
 from django.conf import settings
 from django.core.cache import cache
 from django.core.management import CommandError, call_command
-from django.test import SimpleTestCase, TestCase
+from django.test import Client, SimpleTestCase, TestCase
 from django.urls import clear_url_caches
 from django.utils import timezone
 
 from estaciones import ia, predictor, privacidad
+from estaciones.apps import solo_chat
 from estaciones.models import (
     ConsolaAmbient, ConversacionIA, Estacion, Lectura, MensajeIA)
 
@@ -422,20 +424,80 @@ class PredictorTest(TestCase):
             b"".join(self._ia("anios", q).streaming_content)
             self.assertIs(c.call_args.kwargs["nvidia"], False)
 
-    def test_no_existe_en_internet(self):
-        def recargar():
-            from est_campus import urls
-            importlib.reload(urls)
-            clear_url_caches()
-        self.addCleanup(recargar)
+    def _recargar(self):
+        from est_campus import urls
+        importlib.reload(urls)
+        clear_url_caches()
+
+    def test_en_la_pagina_publica_hay_numeros_y_no_chat(self):
+        self.addCleanup(self._recargar)
         with self.settings(SOLO_LECTURA=True):
-            recargar()
-            for ruta in ("/predictor/", self.API + "anios/",
-                         self.API + "ia/historial/"):
-                self.assertEqual(self.client.get(ruta).status_code, 404)
-            self.assertEqual(self._ia("anios", {}).status_code, 404)
-            self.assertNotContains(self.client.get("/"), "/predictor/")
+            self._recargar()
+            self.assertContains(self.client.get("/predictor/"),
+                                'id="chat" hidden')
+            self.assertEqual(self._get(
+                "anios", estacion=24, anio=self.anio).status_code, 200)
+            self.assertEqual(self._get("ia/historial").status_code, 404)
+            self.assertEqual(self._ia("anios", {}).status_code, 405)
             self.assertEqual(ia.clave(), "")
+
+    def test_enlace_con_chat_para_varias_personas(self):
+        self.addCleanup(self._recargar)
+        q = {"estacion": "24", "anio": str(self.anio)}
+        self._hablar("anios", q, "Pregunta de este PC")
+        ana, beto = Client(), Client()
+        with self.settings(SOLO_LECTURA=True, CHAT_ABIERTO=True):
+            self._recargar()
+
+            def pregunta(quien, texto="¿Lloverá?", charla=None):
+                with patch.object(ia, "conversar", return_value=iter(
+                        [None, ("Sí.", "m")])) as c:
+                    r = quien.post(self.API + "ia/", json.dumps(
+                        {"tipo": "anios", "datos": q, "pregunta": texto,
+                         "conversacion": charla, "nvidia": True}),
+                        content_type="application/json", secure=True)
+                    if r.streaming:
+                        r.lineas = [json.loads(x) for x in b"".join(
+                            r.streaming_content).decode().splitlines()]
+                        self.assertIs(c.call_args.kwargs["nvidia"], False)
+                    return r
+
+            def historial(quien, **p):
+                return quien.get(self.API + "ia/historial/", p, secure=True)
+            self.assertEqual(pregunta(ana).status_code, 403)    # sin entrar
+            for x in (ana, beto):
+                self.assertNotContains(x.get("/predictor/", secure=True), "nvapi")
+            pk = pregunta(ana, "De Ana").lineas[-1]["conversacion"]
+            self.assertEqual([c["titulo"] for c in historial(
+                ana).json()["conversaciones"]], ["De Ana"])
+            self.assertEqual(historial(beto).json()["conversaciones"], [])
+            self.assertEqual(historial(beto, id=pk).status_code, 404)
+            self.assertEqual(pregunta(beto, charla=pk).status_code, 404)
+            beto.post(self.API + "ia/borrar/", json.dumps({"id": pk}),
+                      content_type="application/json", secure=True)
+            self.assertEqual(historial(ana, id=pk).status_code, 200)
+            for _ in range(12):                     # sin tope por persona
+                self.assertIn("fin", pregunta(beto).lineas[-1])
+            for ruta in ("/admin/", "/api/v1/estaciones/datos/",
+                         "/api/v1/ambient/consolas/crear/"):
+                self.assertEqual(self.client.post(ruta).status_code, 404)
+
+    def test_por_el_enlace_solo_se_escribe_el_chat(self):
+        c = sqlite3.connect(":memory:", isolation_level=None)
+        self.addCleanup(c.close)
+        for t in ("estaciones_mensajeia", "estaciones_lectura"):
+            c.execute(f"CREATE TABLE {t} (a)")
+        c.set_authorizer(solo_chat)
+        c.execute("INSERT INTO estaciones_mensajeia VALUES (1)")
+        self.assertEqual(c.execute(
+            "SELECT count(*) FROM estaciones_lectura").fetchone(), (0,))
+        for sql in ("INSERT INTO estaciones_lectura VALUES (1)",
+                    "DELETE FROM estaciones_lectura",
+                    "UPDATE estaciones_lectura SET a=1",
+                    "DROP TABLE estaciones_mensajeia", "CREATE TABLE x (a)",
+                    "ATTACH 'x.db' AS x"):
+            with self.assertRaises(sqlite3.DatabaseError, msg=sql):
+                c.execute(sql)
 
     def test_consolas_ficticias_nunca_en_la_base_real(self):
         with patch.dict(settings.DATABASES["default"], NAME="db.sqlite3"):

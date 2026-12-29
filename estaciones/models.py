@@ -268,6 +268,9 @@ class ConversacionIA(models.Model):
     """Una charla con la IA del Predictor. No se publica en Vercel."""
 
     titulo = models.CharField(max_length=80)
+    visitante = models.CharField(
+        max_length=32, blank=True, default="", db_index=True,
+        help_text="Navegador que la abrio por el enlace; vacio = este PC")
     actualizado = models.DateTimeField(db_index=True)
 
     class Meta:

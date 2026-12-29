@@ -368,7 +368,8 @@ Usa la tabla `ResumenHora`, que se actualiza sola. La primera vez se llena con
 
 ## Predictor IA (`/predictor/`)
 
-Solo existe en el servidor local: ni la pagina publica ni el tunel lo muestran.
+Los numeros se ven en todas partes. El chat con la IA, solo en este PC o por el
+enlace que se comparte para probar (ver abajo); en la pagina publica no aparece.
 
 - **Anios:** que esperar mes a mes de este anio y los dos siguientes.
 - **Comparativas:** una estacion frente a la otra, o un anio futuro frente a uno
@@ -416,14 +417,20 @@ pero antes de salir:
 
 Cada respuesta muestra el texto exacto que salio. Limite: un nombre poco comun, en
 minuscula y sin nada que lo anuncie ("dile a yurleidy") no se distingue de otra
-palabra. La IA solo se consulta desde el propio PC del servidor.
+palabra.
+
+**Para que varias personas prueben el chat**, sin iniciar sesion:
+`.\scripts\compartir_en_vivo.ps1 -Chat`. Da un enlace que sirve mientras el PC este
+encendido. Cada navegador ve solo sus conversaciones, que se guardan en este PC. No
+hay tope por persona; el unico es el de OpenRouter (unas 50 al dia). Sin NVIDIA y sin poder escribir nada mas
+en la base. Quien tenga el enlace entra: se comparte solo con quienes van a probar.
 Aparte, para las consolas se pide el pronostico a Open-Meteo con las coordenadas
 redondeadas (~1 km), como ya hacia el resto del sistema.
 
 **Ensayar con consolas ficticias**, sin tocar la base real:
 
 ```powershell
-.\scripts\demo_consolas.ps1     # abre http://127.0.0.1:5001/predictor/
+.\scripts\demo_consolas.ps1     # abre http://127.0.0.1:5002/predictor/
 ```
 
 Repite dias reales de La Nubia y Palogrande corridos hasta hoy (una con 3 °C de
@@ -432,7 +439,8 @@ mas y otra recien instalada) y dice cuanto se equivoco la prediccion.
 ## Compartir en vivo por internet (tunel)
 
 ```powershell
-.\scripts\compartir_en_vivo.ps1     # Ctrl+C para dejar de compartir
+.\scripts\compartir_en_vivo.ps1          # Ctrl+C para dejar de compartir
+.\scripts\compartir_en_vivo.ps1 -Chat    # ademas, con el chat del Predictor
 ```
 
 Da un enlace `https://....trycloudflare.com` con la pagina de este PC en tiempo
