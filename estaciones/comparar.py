@@ -125,7 +125,7 @@ def _horas_pedidas(texto):
     return list(range(a, b)) if a < b else [*range(b), *range(a, 24)]
 
 
-def _pedido(request):
+def pedido(request):
     unidad = request.GET.get("unidad", "dia")
     if unidad not in UNIDADES:
         raise Invalido("Tipo de periodo no válido.")
@@ -419,62 +419,44 @@ def _al_dia():
             pass            # copia de solo lectura: vale lo ya resumido
 
 
-def _error(exc):
+def error(exc):
     return JsonResponse({"ok": False, "error": str(exc)}, status=400)
 
 
-@require_GET
-def api_comparar(request):
-    """
-    GET /api/v1/comparar/?unidad=dia&horas=6-18&p=24:2026-10-07&p=29:2025-10-07
-
-    unidad: momento (2026-10-07T14:35), dia, semana (cualquier dia de ella),
-    mes (2026-10), anio (2026) o rango (2026-01-01~2026-03-31).
-    """
-    try:
-        unidad, horas, periodos = _pedido(request)
-    except Invalido as exc:
-        return _error(exc)
+def comparacion(unidad, horas, periodos):
+    """Todo lo que se muestra de los periodos pedidos."""
     _al_dia()
     resultados = [_calcular_momento(p) if unidad == "momento"
                   else _calcular(unidad, horas, p) for p in periodos]
     eje = ([f"{m:+d} min" if m else "La hora elegida"
             for m in range(-MINUTOS_MOMENTO, MINUTOS_MOMENTO + 1)]
            if unidad == "momento" else _eje(unidad, periodos))
-    return JsonResponse({
-        "ok": True, "unidad": unidad, "horas": horas, "eje": eje,
+    return {
+        "unidad": unidad, "horas": horas, "eje": eje,
         "periodos": [{"estacion": p["estacion"].codigo,
                       "nombre": p["estacion"].nombre, "clave": p["clave"],
                       "etiqueta": p["etiqueta"], **r}
                      for p, r in zip(periodos, resultados)],
         "similitud": _similitud(unidad, horas, periodos, resultados),
-    })
+    }
 
 
-@require_GET
-def api_parecidos(request):
-    """
-    GET /api/v1/comparar/parecidos/?unidad=dia&p=24:2026-10-07&en=misma
+def donde_buscar(request):
+    donde = request.GET.get("en", "misma")
+    if donde not in ("misma", "otra", "ambas"):
+        raise Invalido("Estación de búsqueda no válida.")
+    return donde
 
-    Los 5 periodos mas parecidos al primero. en: misma, otra o ambas.
-    """
-    try:
-        unidad, horas, periodos = _pedido(request)
-        if unidad in ("momento", "rango"):
-            raise Invalido("Se pueden buscar días, semanas, meses o años.")
-        donde = request.GET.get("en", "misma")
-        if donde not in ("misma", "otra", "ambas"):
-            raise Invalido("Estación de búsqueda no válida.")
-    except Invalido as exc:
-        return _error(exc)
+
+def buscar_parecidos(unidad, horas, p, donde):
+    """Los 5 periodos mas parecidos a p en toda la historia."""
     _al_dia()
-    p = periodos[0]
     yo = (p["estacion"].codigo, p["clave"])
     todos = _todos(unidad, horas)
     if yo not in todos:
-        return JsonResponse({"ok": True, "motivo": (
+        return {"motivo": (
             f"A {p['etiqueta']} le faltan datos de alguna variable, así que "
-            "no se puede buscar con qué se parece."), "parecidos": []})
+            "no se puede buscar con qué se parece."), "parecidos": []}
     desv = _desviaciones(todos)
     nombres = dict(Estacion.objects.values_list("codigo", "nombre"))
     candidatos = sorted(
@@ -488,10 +470,44 @@ def api_parecidos(request):
             "etiqueta": _periodo(unidad, k[1])[3],
             "en_comun": iguales, "distintos": distintos,
             "valores": {r: _texto_valor(r, todos[k][r]) for r in RASGOS}})
-    return JsonResponse({
-        "ok": True, "motivo": None, "revisados": len(candidatos),
+    return {
+        "motivo": None, "revisados": len(candidatos),
         "valores": {r: _texto_valor(r, todos[yo][r]) for r in RASGOS},
-        "parecidos": parecidos})
+        "parecidos": parecidos}
+
+
+
+@require_GET
+def api_comparar(request):
+    """
+    GET /api/v1/comparar/?unidad=dia&horas=6-18&p=24:2026-10-07&p=29:2025-10-07
+
+    unidad: momento (2026-10-07T14:35), dia, semana (cualquier dia de ella),
+    mes (2026-10), anio (2026) o rango (2026-01-01~2026-03-31).
+    """
+    try:
+        unidad, horas, periodos = pedido(request)
+    except Invalido as exc:
+        return error(exc)
+    return JsonResponse({"ok": True, **comparacion(unidad, horas, periodos)})
+
+
+@require_GET
+def api_parecidos(request):
+    """
+    GET /api/v1/comparar/parecidos/?unidad=dia&p=24:2026-10-07&en=misma
+
+    Los 5 periodos mas parecidos al primero. en: misma, otra o ambas.
+    """
+    try:
+        unidad, horas, periodos = pedido(request)
+        if unidad in ("momento", "rango"):
+            raise Invalido("Se pueden buscar días, semanas, meses o años.")
+        donde = donde_buscar(request)
+    except Invalido as exc:
+        return error(exc)
+    return JsonResponse({"ok": True, **buscar_parecidos(
+        unidad, horas, periodos[0], donde)})
 
 
 def pagina(request):

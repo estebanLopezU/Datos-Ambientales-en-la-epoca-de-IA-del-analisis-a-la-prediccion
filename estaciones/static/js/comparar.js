@@ -190,6 +190,11 @@ async function cargar(redibujar) {
 function guardarEnlace() {
   const q = consulta(); q.set('v', variable);
   history.replaceState(null, '', '?' + q);
+  ponerExcel();
+}
+
+function ponerExcel() {
+  $('excel').href = `/api/v1/comparar/excel/?${consulta()}&en=${$('donde').value}`;
 }
 
 // ---------- Resultado ----------
@@ -541,7 +546,7 @@ function ponerHoras(v) {
 document.querySelectorAll('[data-horario]').forEach((b) =>
   b.addEventListener('click', () => ponerHoras(b.dataset.horario)));
 $('btn-buscar').addEventListener('click', buscar);
-$('donde').addEventListener('change', () => { if ($('parecidos').childElementCount) buscar(); });
+$('donde').addEventListener('change', () => { ponerExcel(); if ($('parecidos').childElementCount) buscar(); });
 $('variables').append(...Object.entries(VARIABLES).map(([k, x]) => {
   const b = nodo('button', '', x.txt);
   b.type = 'button'; b.dataset.variable = k;

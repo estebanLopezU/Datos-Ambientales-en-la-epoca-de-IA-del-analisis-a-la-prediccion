@@ -7,6 +7,9 @@ Se ejecutan con:
 
 Usan el cliente de pruebas de Django y una base temporal: no tocan db.sqlite3.
 """
+import io
+import re
+import zipfile
 from datetime import date, datetime, timedelta
 
 from django.core.cache import cache
@@ -603,3 +606,77 @@ class CompararTests(TestCase):
                             "Todavía no hay datos")
         self._dia(self.nubia, date(2020, 5, 10), 10)
         self.assertContains(self.client.get("/comparar/"), 'id="periodos"')
+
+    # --- Excel ---
+
+    def _excel(self, url):
+        """(textos, xml de las graficas) de un .xlsx descargado."""
+        r = self.client.get(url)
+        self.assertEqual(r.status_code, 200, url)
+        self.assertIn(".xlsx", r["Content-Disposition"])
+        z = zipfile.ZipFile(io.BytesIO(r.content))
+        partes = {n: z.read(n).decode() for n in z.namelist()}
+        return (partes["xl/sharedStrings.xml"],
+                [x for n, x in partes.items() if n.startswith("xl/charts/")],
+                [x for n, x in partes.items()
+                 if n.startswith("xl/worksheets/sheet")])
+
+    def test_excel_de_la_comparacion(self):
+        for d, t in ((1, 10), (2, 20), (3, 10.1), (4, 15), (5, 25), (6, 12)):
+            self._dia(self.nubia, date(2020, 5, d), t)
+        textos, graficas, hojas = self._excel(
+            self.URL + "excel/?unidad=dia&p=24:2020-05-01&p=24:2020-05-05")
+        self.assertEqual((len(graficas), len(hojas)), (6, 5))
+        self.assertIn("5 may 2020", textos)
+        self.assertIn("Los más parecidos a 1 may 2020", textos)
+        # 11.65 y 26.65 de promedio: la diferencia es una formula viva.
+        self.assertRegex(hojas[0], r"<f>ROUND\(C7-C\$6,1\)</f><v>15(\.0)?</v>")
+        for u, p in (("momento", "2020-05-01T10:00"), ("semana", "2020-05-01"),
+                     ("mes", "2020-05"), ("anio", "2020"),
+                     ("rango", "2020-05-01~2020-05-03"), ("dia", "2019-01-01")):
+            self._excel(f"{self.URL}excel/?unidad={u}&p=24:{p}&p=29:{p}")
+        self.assertEqual(self.client.get(
+            self.URL + "excel/?unidad=dia&p=24:x").status_code, 400)
+
+    def test_excel_del_historial(self):
+        self._dia(self.nubia, date(2020, 5, 10), 10)
+        self._dia(self.nubia, date(2022, 5, 10), 10)
+        self._dia(self.palo, date(2020, 5, 10), 12)
+        url = "/api/v1/estaciones/historial/excel/?estacion=24"
+        textos, graficas, hojas = self._excel(url + "&comparar=29")
+        self.assertEqual((len(graficas), len(hojas)), (11, 4))
+        self.assertIn("2021", textos)               # el hueco se ve, vacio
+        self.assertIn("Sin datos", textos)
+        self.assertIn("Las dos estaciones", self._libro_hojas(
+            url + "&comparar=29"))
+        for resto in ("&anio=2020", "&anio=2020&mes=5",
+                      "&anio=2020&mes=5&dia=10",
+                      "&anio=2020&mes=5&dia=10&crudos=1", "&anio=1999"):
+            self._excel(url + resto)
+        self.assertEqual(self.client.get(
+            url.replace("24", "x")).status_code, 400)
+
+    def _libro_hojas(self, url):
+        z = zipfile.ZipFile(io.BytesIO(self.client.get(url).content))
+        return re.findall(r'<sheet name="([^"]+)"',
+                          z.read("xl/workbook.xml").decode())
+
+    def test_un_anio_nuevo_entra_solo(self):
+        """Llegan datos de 2027 y todo los incluye sin tocar nada."""
+        self._dia(self.nubia, date(2026, 12, 31), 10)
+        self._get("anio", "24:2026")
+        self.client.get("/api/v1/estaciones/historial/?estacion=24")
+        self._dia(self.nubia, date(2027, 1, 1), 20)
+        a, b = self._get("anio", "24:2026", "24:2027")["periodos"]
+        self.assertEqual((a["stats"]["t_max"], b["stats"]["t_min"]), (13.3, 20))
+        self.assertContains(self.client.get("/comparar/"), "2027-01-01")
+        cache.clear()                  # el historial se guarda 10 minutos
+        filas = self.client.get(
+            "/api/v1/estaciones/historial/?estacion=24").json()["filas"]
+        self.assertEqual([f["clave"] for f in filas], ["2026", "2027"])
+        self.assertEqual(filas[1]["t_min"], 20)
+        self.assertIn("2027", self._excel(
+            "/api/v1/estaciones/historial/excel/?estacion=24")[0])
+        # Una semana a caballo entre los dos anios.
+        p = self._get("semana", "24:2027-01-01")["periodos"][0]
+        self.assertEqual((p["clave"], len(p["puntos"])), ("2026-12-28", 48))

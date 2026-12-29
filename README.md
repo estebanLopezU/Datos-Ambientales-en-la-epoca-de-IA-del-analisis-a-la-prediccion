@@ -356,7 +356,12 @@ dias, semanas, meses, anios o fechas libres, con todo el dia o solo unas horas.
 - **Buscar parecidos:** revisa toda la historia y ordena los mas cercanos en
   temperatura (promedio, minima y maxima), humedad, viento, radiacion y lluvia.
   Solo entran los que tienen al menos 80 % de las horas con datos.
-- CSV para Excel y enlace que guarda la comparacion.
+- Excel con el comparativo, las graficas, los datos y los parecidos; CSV y enlace
+  que guarda la comparacion.
+
+El historial y las consolas tambien se descargan en Excel con graficas
+(`estaciones/excel.py`). El archivo no cambia solo: con datos nuevos se descarga
+otra vez. La pagina si se actualiza sola, tambien al empezar un anio nuevo.
 
 Usa la tabla `ResumenHora`, que se actualiza sola. La primera vez se llena con
 `python manage.py actualizar_resumenes` (~25 s; lo hace el script de arranque).
