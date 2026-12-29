@@ -531,11 +531,19 @@ direccion publica, Vercel sobra. Se publica este segundo proceso, de solo lectur
 (sin admin, sin recepcion de datos y sin escribir en la base), y no el puerto 5000:
 
 ```bash
-ESTCAMPUS_TUNEL=1 ALLOWED_HOSTS=clima.ejemplo.edu.co \
-  ~/venv/bin/python -m waitress --listen=127.0.0.1:5001 est_campus.wsgi:application
+ESTCAMPUS_TUNEL=1 ESTCAMPUS_CHAT=1 ALLOWED_HOSTS=clima.ejemplo.edu.co \
+  ~/venv/bin/python -m waitress --listen=127.0.0.1:5001 --threads=16 est_campus.wsgi:application
 ```
 
-Delante va el servidor web de la universidad (nginx, Apache o IIS) con HTTPS.
+Con `ESTCAMPUS_CHAT=1` todos los que abran la pagina usan el chat del Predictor, sin
+cuentas ni contrasenas; cada navegador ve solo sus conversaciones. Sin esa variable,
+la pagina sale igual pero sin chat. La clave de la IA se guarda una vez en el
+servidor con `python manage.py clave_ia`. Las ~50 preguntas gratis al dia de
+OpenRouter son **entre todos**: con mucho uso se acaban y vuelven al dia siguiente
+(las predicciones no gastan ninguna).
+
+Delante va el servidor web de la universidad (nginx, Apache o IIS) con HTTPS
+(el chat lo necesita) y pasando el nombre original: `proxy_set_header Host $host;`.
 
 ## Endpoints del panel Ambient (Vercel)
 
