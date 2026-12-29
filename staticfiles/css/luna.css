@@ -1,0 +1,75 @@
+/* Panel de LUNA y lista de consolas: lo que no esta en base.css. */
+.franja h1 a { text-decoration: none; }
+.franja h1 a:hover { text-decoration: underline; }
+.zona { margin: 26px 0 18px; }
+.nota { max-width: 85ch; }
+.panel .nota, .zona .nota { margin-top: 12px; }
+ol { margin: 6px 0 0; padding-left: 22px; }
+ol li { margin: 6px 0; }
+.aviso h2 { font-size: 1rem; }
+.aviso p { max-width: 85ch; margin-top: 3px; }
+.aviso details { margin-top: 8px; }
+.aviso ol, .aviso code { color: var(--texto); }
+
+/* Portada: el cielo de ahora mismo, animado */
+#cielo { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -2; }
+.portada-cielo { background: linear-gradient(160deg, #1d5c8f, #6ba3c4); }
+.portada.portada-cielo::before { background: linear-gradient(90deg, rgba(8, 24, 38, .62), rgba(8, 24, 38, .22)); }
+[data-escena="nublado"] .portada-cielo, [data-escena="porllover"] .portada-cielo { background: linear-gradient(160deg, #4b6273, #8397a3); }
+[data-escena="lluvia"] .portada-cielo { background: linear-gradient(160deg, #2e4456, #5a7486); }
+[data-escena="frio"] .portada-cielo { background: linear-gradient(160deg, #35668f, #86aec6); }
+[data-escena="calor"] .portada-cielo { background: linear-gradient(160deg, #a8501f, #d19148); }
+[data-momento="noche"] .portada-cielo { background: linear-gradient(160deg, #0a1630, #25406b); }
+.portada-datos { display: flex; gap: 4px 18px; flex-wrap: wrap; font-size: .9rem; }
+
+/* Sensores */
+.zona .tarjetas { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+.punto-color { width: 10px; height: 10px; border-radius: 50%; flex: none; background: var(--c); }
+.tarjeta .cifra { font-size: 2.1rem; font-weight: 600; line-height: 1.15; letter-spacing: -.02em; margin: 8px 0 12px; }
+.cifra small { font-size: .95rem; font-weight: 400; color: var(--texto-suave); margin-left: 5px; letter-spacing: 0; }
+.viento-fila { display: flex; align-items: center; justify-content: space-between; }
+.brujula { width: 52px; height: 52px; flex: none; }
+.brujula circle { fill: none; stroke: var(--borde-claro); stroke-width: 1.5; }
+.brujula text { fill: var(--texto-suave); font-size: 9px; text-anchor: middle; }
+.brujula path { fill: var(--v-viento); }
+
+/* Graficas */
+.lectura { margin: 12px 0; color: var(--texto-suave); min-height: 1.5em; font-size: .92rem; }
+.lectura b { color: var(--texto); }
+.graficas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 26px 30px; margin-bottom: 14px; }
+.grafica { min-width: 0; }
+.grafica-cab { display: flex; align-items: center; gap: 8px; }
+.panel .grafica-cab h3 { font-size: .98rem; display: flex; gap: 8px; align-items: center; }
+.grafica-cab .valor { margin-left: auto; font-weight: 650; }
+.grafica .pie { color: var(--texto-suave); font-size: .84rem; }
+.grafica canvas { display: block; width: 100%; height: 210px; cursor: crosshair; touch-action: pan-y; margin: 8px 0 4px; }
+
+/* Pronostico y prediccion */
+.tira { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(78px, 1fr); gap: 6px; overflow-x: auto; padding-bottom: 6px; scrollbar-width: thin; }
+.tira + .tira { margin-top: 12px; }
+.tira > div { text-align: center; padding: 9px 4px; border-radius: 11px; background: var(--alto); }
+.tira .h, .tira .m, .tira .p { color: var(--texto-suave); font-size: .84rem; }
+.tira .e { font-size: 1.35rem; line-height: 1.5; }
+.prediccion-calidad caption { text-align: left; padding: 10px 12px; font-weight: 600; }
+.prediccion-calidad th { white-space: normal; }
+.tecnico dl { display: grid; grid-template-columns: minmax(150px, 260px) 1fr; gap: 6px 16px; margin: 14px 0 0; font-size: .92rem; }
+.tecnico dt { color: var(--texto-suave); }
+.tecnico dd { margin: 0; overflow-wrap: anywhere; }
+
+/* Lista de consolas */
+.consolas { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); gap: 14px; margin-bottom: 18px; }
+.consola { display: block; color: inherit; text-decoration: none; margin: 0; transition: border-color .2s, transform .2s; }
+.consola:hover { border-color: var(--primario); transform: translateY(-2px); }
+.consola .titulo { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px; }
+.consola p { color: var(--texto-suave); }
+.consola .datos { display: flex; gap: 6px 22px; flex-wrap: wrap; margin-top: 12px; color: var(--texto-suave); }
+.consola .datos b { color: var(--texto); }
+
+@media (max-width: 760px) {
+  .graficas { grid-template-columns: minmax(0, 1fr); }
+  .zona .tarjetas { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tarjeta .cifra { font-size: 1.6rem; }
+  .brujula { width: 40px; height: 40px; }
+  .tecnico dl { grid-template-columns: 1fr; gap: 2px; }
+  .tecnico dd { margin-bottom: 8px; }
+}

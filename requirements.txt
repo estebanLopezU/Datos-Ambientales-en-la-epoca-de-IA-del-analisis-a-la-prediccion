@@ -14,3 +14,6 @@ tzdata==2026.5
 
 # Servidor estatico para el deploy en Vercel (sin runserver alla)
 whitenoise==6.12.0
+
+# Servidor para compartir en vivo (scripts\compartir_en_vivo.ps1)
+waitress==3.0.2

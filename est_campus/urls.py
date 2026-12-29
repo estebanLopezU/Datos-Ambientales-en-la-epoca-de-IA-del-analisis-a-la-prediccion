@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """URLs del proyecto."""
+from django.conf import settings
 from django.contrib import admin
 from django.urls import path
 
@@ -8,8 +9,6 @@ from estaciones import views_ambient
 from estaciones.api import ambient_vistas, endpoints
 
 urlpatterns = [
-    path('admin/', admin.site.urls),
-
     # Dashboard
     path('', views.dashboard, name='dashboard'),
 
@@ -26,13 +25,6 @@ urlpatterns = [
     path('api/v1/estaciones/contexto/', views.api_contexto,
          name='api_contexto'),
 
-    # Endpoint de recepcion: aqui POSTean las estaciones
-    path('api/v1/estaciones/datos/', endpoints.recibir_datos,
-         name='api_recibir_datos'),
-
-    # Receptor Ambient Weather (protocolo Wunderground, estacion 99)
-    path('weatherstation/updateweatherstation.php',
-         ambient_vistas.ambient_recibir, name='ambient_recibir'),
     path('api/v1/ambient/consolas/',
          ambient_vistas.ambient_consolas, name='ambient_consolas'),
     path('api/v1/ambient/ultima/',
@@ -46,3 +38,17 @@ urlpatterns = [
     path('api/v1/ambient/prediccion/',
          ambient_vistas.ambient_prediccion, name='ambient_prediccion'),
 ]
+
+# Lo que escribe datos solo existe en el servidor local, no en internet.
+if not settings.SOLO_LECTURA:
+    urlpatterns += [
+        path('admin/', admin.site.urls),
+
+        # Endpoint de recepcion: aqui POSTean las estaciones
+        path('api/v1/estaciones/datos/', endpoints.recibir_datos,
+             name='api_recibir_datos'),
+
+        # Receptor Ambient Weather (protocolo Wunderground, estacion 99)
+        path('weatherstation/updateweatherstation.php',
+             ambient_vistas.ambient_recibir, name='ambient_recibir'),
+    ]

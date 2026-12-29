@@ -479,3 +479,31 @@ class PronosticoTarjetasTest(TestCase):
             cache.clear()
             j = self.client.get("/api/v1/ambient/pronostico/").json()
         self.assertFalse(j["ok"])
+
+
+class SoloLecturaTest(TestCase):
+    """Lo que se publica en internet no recibe datos ni muestra la red."""
+
+    def _recargar_urls(self):
+        import importlib
+        from django.urls import clear_url_caches
+        from est_campus import urls
+        importlib.reload(urls)
+        clear_url_caches()
+
+    def test_sin_admin_ni_receptores_ni_ip(self):
+        ConsolaAmbient.objects.create(
+            device_id="LUNA", nombre="LUNA", ip_origen="192.168.137.245")
+        self.addCleanup(self._recargar_urls)
+        with self.settings(SOLO_LECTURA=True):
+            self._recargar_urls()
+            for ruta in ("/admin/", "/api/v1/estaciones/datos/",
+                         "/weatherstation/updateweatherstation.php?tempf=70"):
+                self.assertEqual(self.client.get(ruta).status_code, 404, ruta)
+            self.assertEqual(self.client.post(
+                "/api/v1/estaciones/datos/").status_code, 404)
+            for ruta in ("/ambient/", "/ambient/?consola=LUNA",
+                         "/api/v1/ambient/consolas/"):
+                self.assertNotContains(self.client.get(ruta),
+                                       "192.168.137.245")
+        self.assertEqual(Lectura.objects.count(), 0)

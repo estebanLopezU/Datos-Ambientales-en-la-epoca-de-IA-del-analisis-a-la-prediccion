@@ -1,0 +1,17 @@
+{% include "_iconos.html" %}
+<aside class="barra">
+  <a class="marca" href="/">
+    <span class="marca-logo">UN</span>
+    <span class="marca-texto">Clima UNAL<small>Manizales</small></span>
+  </a>
+  <nav class="menu" aria-label="Principal">
+    <a class="menu-item{% if seccion != 'consolas' %} activo{% endif %}" href="/#arriba" data-ir="arriba"><svg class="icono"><use href="#i-inicio"/></svg>Estaciones<span class="insignia" id="insignia-estado" title="Estaciones sin datos recientes" hidden></span></a>
+    <a class="menu-item" href="/#grafica" data-ir="grafica"><svg class="icono"><use href="#i-grafica"/></svg>Gr&aacute;ficas</a>
+    <a class="menu-item" href="/#historial" data-ir="historial"><svg class="icono"><use href="#i-historial"/></svg>Historial</a>
+    <a class="menu-item" href="/#mapa-seccion" data-ir="mapa-seccion"><svg class="icono"><use href="#i-mapa"/></svg>Mapa</a>
+    <a class="menu-item" href="/#pie" data-ir="pie"><svg class="icono"><use href="#i-info"/></svg>Acerca de</a>
+    <span class="menu-separador"></span>
+    <a class="menu-item{% if seccion == 'consolas' %} activo{% endif %}" href="/ambient/"><svg class="icono"><use href="#i-consola"/></svg>Consolas (LUNA)</a>
+  </nav>
+  <div class="barra-pie">Universidad Nacional de Colombia, sede Manizales</div>
+</aside>
