@@ -48,7 +48,13 @@ SECRET_KEY = _clave_desde_archivo()
 
 # En Vercel (demo publico de los profesores) DEBUG apagado; local True.
 EN_VERCEL = bool(os.environ.get('VERCEL'))
-DEBUG = not EN_VERCEL
+
+# Lo que se ve por internet (Vercel o el tunel de compartir_en_vivo.ps1) es de
+# solo lectura: sin admin, sin recepcion de datos y sin escribir en la base.
+# Las estaciones y LUNA envian sus datos al servidor local de siempre.
+EN_TUNEL = os.environ.get('ESTCAMPUS_TUNEL') == '1'
+SOLO_LECTURA = EN_VERCEL or EN_TUNEL
+DEBUG = not SOLO_LECTURA
 
 # En desarrollo solo se acepta localhost. Para el demo en red local se puede
 # anadir la IP del equipo con la variable de entorno ALLOWED_HOSTS, por ejemplo:
@@ -58,6 +64,8 @@ if EN_VERCEL:
     # Los dominios *.vercel.app del demo publico (punto inicial = cualquier
     # subdominio, segun la convencion de Django).
     ALLOWED_HOSTS += ['.vercel.app']
+if EN_TUNEL:
+    ALLOWED_HOSTS += ['.trycloudflare.com']
 _extra = os.environ.get('ALLOWED_HOSTS', '').strip()
 if _extra:
     ALLOWED_HOSTS += [h.strip() for h in _extra.split(',') if h.strip()]
@@ -133,6 +141,8 @@ DATABASES = {
             # Espera hasta 10 s si otra escritura bloquea el archivo, en lugar de
             # fallar con "database is locked" mientras el endpoint recibe datos.
             'timeout': 10,
+            # SQLite rechaza cualquier escritura en esta conexion.
+            **({'init_command': 'PRAGMA query_only=1'} if SOLO_LECTURA else {}),
         },
     }
 }
@@ -177,6 +187,8 @@ STATIC_URL = 'static/'
 STATICFILES_DIRS = [BASE_DIR / 'estaciones' / 'static']
 # collectstatic deja los archivos aqui; WhiteNoise los sirve en Vercel.
 STATIC_ROOT = BASE_DIR / 'staticfiles'
+# En el tunel se sirven los archivos actuales, sin pasar por collectstatic.
+WHITENOISE_USE_FINDERS = DEBUG or EN_TUNEL
 
 if EN_VERCEL:
     # Formularios (admin/login) del demo publico.

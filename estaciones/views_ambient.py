@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """Paginas del modulo Ambient (aislado del dashboard principal)."""
+from django.conf import settings
 from django.shortcuts import render
 
 from estaciones.api.ambient_vistas import (
@@ -31,6 +32,7 @@ def ambient(request):
         "consola": consola,
         # Sin sondear la red: la pagina abre ya y el JS confirma el estado.
         "inicial": estado_consola(consola, sondear=False),
+        "solo_lectura": settings.SOLO_LECTURA,
         "diagnostico": consola.diagnostico,
         "umbral_min": UMBRAL_OFFLINE_MIN,
         "version_estaticos": version_estaticos(),

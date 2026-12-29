@@ -90,7 +90,7 @@
     <dl>
       <dt>Identificador</dt><dd>{{ consola.device_id }}</dd>
       <dt>Programa de la consola</dt><dd>{{ consola.software|default:"--" }}</dd>
-      <dt>IP en la red local</dt><dd>{{ consola.ip_origen|default:"--" }}</dd>
+      {% if not solo_lectura %}<dt>IP en la red local</dt><dd>{{ consola.ip_origen|default:"--" }}</dd>{% endif %}
       <dt>Se da por desconectada tras</dt><dd>{{ umbral_min }} min sin reportar</dd>
       {% if diagnostico %}
       <dt>Avisos del último reporte</dt><dd>{{ diagnostico.avisos|join:"; "|default:"ninguno" }}</dd>

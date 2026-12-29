@@ -131,7 +131,7 @@ def resumen_consola(consola):
         "hace_seg": hace_seg,
         "ultimo_reporte": (consola.ultimo_reporte.isoformat()
                             if consola.ultimo_reporte else None),
-        "ip_origen": consola.ip_origen,
+        "ip_origen": None if settings.SOLO_LECTURA else consola.ip_origen,
         "software": consola.software,
         **resumen,
     }
@@ -436,8 +436,8 @@ def _alcanzable(ip, sondear=True):
         ts, val = _ALCANZABLE_CACHE[ip]
         if now - ts < TTL_SONDA_S:
             return val
-    if not sondear:
-        return None
+    if not sondear or settings.SOLO_LECTURA:
+        return None         # una visita de internet no provoca pings en la red
     val = True if _tcp_responde(ip) else _ping(ip)
     _ALCANZABLE_CACHE[ip] = (now, val)
     return val

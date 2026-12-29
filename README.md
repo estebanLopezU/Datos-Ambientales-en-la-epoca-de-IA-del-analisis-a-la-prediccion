@@ -326,6 +326,21 @@ Pruebas del modulo: `python manage.py test estaciones.tests_ambient`.
 - Unidades inferidas de la nomenclatura de la red (ver `Excel_Organizado/README.md`):
   confirmar con la ficha tecnica.
 
+## Compartir en vivo por internet (tunel)
+
+```powershell
+.\scripts\compartir_en_vivo.ps1     # Ctrl+C para dejar de compartir
+```
+
+Da un enlace `https://....trycloudflare.com` con la pagina de este PC en tiempo
+real, incluida LUNA. Requiere `cloudflared` (`winget install Cloudflare.cloudflared`).
+
+- Es de solo lectura: sin admin, sin recepcion de datos y sin poder escribir en
+  la base (`SOLO_LECTURA` en `settings.py`, que tambien aplica en Vercel).
+- LUNA sigue enviando a `192.168.137.1:5000`; ese servidor no se expone.
+- Funciona mientras el PC y los dos servidores esten encendidos.
+- El enlace cambia cada vez. Para uno fijo hace falta un dominio en Cloudflare.
+
 ## Panel publico en Vercel (LUNA / estacion 99)
 
 El dashboard publico vive en `https://climaunal.vercel.app/ambient/?consola=LUNA`
