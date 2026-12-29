@@ -51,20 +51,28 @@ urlpatterns = [
          ambient_vistas.ambient_prediccion, name='ambient_prediccion'),
 ]
 
-# Lo que escribe datos, y el Predictor con su IA, solo existe en el servidor
-# local, no en internet.
-if not settings.SOLO_LECTURA:
+# El chat del Predictor: en este PC, o por el enlace si se compartio con chat.
+if not settings.SOLO_LECTURA or settings.CHAT_ABIERTO:
     urlpatterns += [
-        path('predictor/', predictor_vistas.pagina, name='predictor'),
         path('api/v1/predictor/ia/', predictor_vistas.api_ia,
              name='predictor_ia'),
         path('api/v1/predictor/ia/historial/', predictor_vistas.api_historial_ia,
              name='predictor_ia_historial'),
         path('api/v1/predictor/ia/borrar/', predictor_vistas.api_borrar_ia,
              name='predictor_ia_borrar'),
-        path('api/v1/predictor/<slug:tipo>/', predictor_vistas.api_predictor,
-             name='api_predictor'),
+    ]
 
+# Predictor: los numeros no usan claves ni escriben. Va despues del chat, que
+# comparte el principio de la ruta.
+urlpatterns += [
+    path('predictor/', predictor_vistas.pagina, name='predictor'),
+    path('api/v1/predictor/<slug:tipo>/', predictor_vistas.api_predictor,
+         name='api_predictor'),
+]
+
+# Lo que escribe datos solo existe en el servidor local, no en internet.
+if not settings.SOLO_LECTURA:
+    urlpatterns += [
         path('admin/', admin.site.urls),
 
         # Endpoint de recepcion: aqui POSTean las estaciones

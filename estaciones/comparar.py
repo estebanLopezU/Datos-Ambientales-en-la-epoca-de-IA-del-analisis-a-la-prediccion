@@ -11,7 +11,7 @@ import re
 from datetime import date, datetime, timedelta
 
 from django.core.cache import cache
-from django.db import OperationalError
+from django.db import DatabaseError
 from django.db.models import Count, Max, Min, Q, Sum
 from django.http import JsonResponse
 from django.shortcuts import render
@@ -415,7 +415,7 @@ def _al_dia():
     for est in Estacion.objects.filter(codigo__in=ESTACIONES_PRINCIPALES):
         try:
             resumen.actualizar_horas(est)
-        except OperationalError:
+        except DatabaseError:
             pass            # copia de solo lectura: vale lo ya resumido
 
 

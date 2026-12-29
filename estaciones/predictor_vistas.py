@@ -1,15 +1,18 @@
 # -*- coding: utf-8 -*-
 """
-Pagina /predictor/ y su API. Solo existe en el servidor local (ver urls.py):
-no se publica en Vercel ni sale por el tunel.
+Pagina /predictor/ y su API. Los numeros se ven en todas partes; el chat, solo en
+este PC o por el enlace de compartir_en_vivo.ps1 -Chat (ver urls.py).
 """
 import hashlib
 import json
 import logging
 import re
+import secrets
+import threading
 import time
 from functools import wraps
 
+from django.conf import settings
 from django.core.cache import cache
 from django.http import JsonResponse, StreamingHttpResponse
 from django.shortcuts import render
@@ -29,6 +32,8 @@ log = logging.getLogger(__name__)
 MAX_CONSOLAS = 4
 GUARDADAS = 200             # conversaciones que se conservan
 MAX_PREGUNTA = 500
+COOKIE = "visitante"
+_TURNO = threading.BoundedSemaphore(8)     # respuestas a la vez
 
 
 def _estacion(texto):
@@ -226,11 +231,20 @@ def api_predictor(request, tipo):
 
 # ---------- chat ----------
 
-def _este_pc(vista):
-    """Gasta el cupo de la clave y el historial es privado: solo este PC."""
+def _del_chat(vista):
+    """
+    Pone request.visitante: "" en este PC, o el navegador que entro por el
+    enlace compartido. Cada quien ve solo sus conversaciones.
+    """
     @wraps(vista)
     def envoltura(request):
-        if not puede_gestionar(request):
+        if puede_gestionar(request):
+            request.visitante = ""
+        elif settings.CHAT_ABIERTO:
+            request.visitante = request.get_signed_cookie(COOKIE, default="")
+            if not request.visitante:
+                return _error("Recarga la página para usar el chat.", 403)
+        else:
             return _error("La IA solo se consulta desde el PC del servidor.", 403)
         return vista(request)
     return envoltura
@@ -307,7 +321,7 @@ def _mensaje(m):
 
 
 @require_POST
-@_este_pc
+@_del_chat
 def api_ia(request):
     """
     POST /api/v1/predictor/ia/
@@ -333,7 +347,7 @@ def api_ia(request):
     if j.get("conversacion") is not None:
         charla = ConversacionIA.objects.filter(
             pk=j["conversacion"] if isinstance(j["conversacion"], int)
-            else None).first()
+            else None, visitante=request.visitante).first()
         if charla is None:
             return _error("Esa conversación ya no existe.", 404)
     previos = list(charla.mensajes.order_by("-id")[:ia.TURNOS]) if charla else []
@@ -364,24 +378,37 @@ def api_ia(request):
         ultimo = 0.0
         if ocultos:
             yield linea(ocultos=ocultos)
+        # Cada respuesta ocupa un hilo del servidor: que queden para la pagina.
+        if not _TURNO.acquire(blocking=False):
+            yield linea(error="Hay varias personas preguntando. Intenta en unos "
+                              "segundos.")
+            return
         try:
-            for texto, modelo in ia.conversar(
-                    mensajes, nvidia=j.get("nvidia") is True):
+            for parte in ia.conversar(mensajes, nvidia=(
+                    j.get("nvidia") is True and not request.visitante)):
+                if parte is None:
+                    yield linea(espera=True)
+                    continue
+                texto, modelo = parte
                 if time.monotonic() - ultimo > 0.08:
                     ultimo = time.monotonic()
                     yield linea(texto=nombres.mostrar(texto))
         except ia.SinIA as exc:
             yield linea(error=str(exc))
             return
+        finally:
+            _TURNO.release()
         ahora = timezone.now()
-        c = charla or ConversacionIA(titulo=pregunta[:80])
+        c = charla or ConversacionIA(
+            titulo=pregunta[:80], visitante=request.visitante)
         c.actualizado = ahora
         c.save()
         m = MensajeIA.objects.create(
             conversacion=c, tipo=tipo, consulta=q, pregunta=pregunta,
             respuesta=nombres.mostrar(texto), enviado=enviado, modelo=modelo,
             cifras_dudosas=ia.cifras_inventadas(texto, enviado), creado=ahora)
-        viejas = ConversacionIA.objects.values_list("pk", flat=True)[GUARDADAS:]
+        viejas = ConversacionIA.objects.filter(
+            visitante=request.visitante).values_list("pk", flat=True)[GUARDADAS:]
         ConversacionIA.objects.filter(pk__in=list(viejas)).delete()
         yield linea(fin=_mensaje(m), conversacion=c.pk)
 
@@ -392,7 +419,7 @@ def api_ia(request):
 
 
 @require_GET
-@_este_pc
+@_del_chat
 def api_historial_ia(request):
     """GET /api/v1/predictor/ia/historial/ (todas) o ?id=N (sus mensajes)"""
     pk = request.GET.get("id")
@@ -400,8 +427,10 @@ def api_historial_ia(request):
         return JsonResponse({"ok": True, "conversaciones": [
             {"id": c.pk, "titulo": c.titulo,
              "actualizado": timezone.localtime(c.actualizado).isoformat()}
-            for c in ConversacionIA.objects.all()]})
-    c = ConversacionIA.objects.filter(pk=pk).first() if pk.isdecimal() else None
+            for c in ConversacionIA.objects.filter(
+                visitante=request.visitante)]})
+    c = ConversacionIA.objects.filter(
+        pk=pk, visitante=request.visitante).first() if pk.isdecimal() else None
     if c is None:
         return _error("Esa conversación ya no existe.", 404)
     return JsonResponse({"ok": True, "id": c.pk, "mensajes": [
@@ -409,14 +438,15 @@ def api_historial_ia(request):
 
 
 @require_POST
-@_este_pc
+@_del_chat
 def api_borrar_ia(request):
     """POST /api/v1/predictor/ia/borrar/ {"id": N}"""
     try:
         pk = int(json.loads(request.body)["id"])
     except (ValueError, KeyError, TypeError):
         return _error("Petición no válida.")
-    ConversacionIA.objects.filter(pk=pk).delete()
+    ConversacionIA.objects.filter(
+        pk=pk, visitante=request.visitante).delete()
     return JsonResponse({"ok": True})
 
 
@@ -432,13 +462,20 @@ def pagina(request):
             estaciones.append({
                 "codigo": e.codigo, "nombre": e.nombre, "anios": anios,
                 "desde": timezone.localtime(primero).year})
-    return render(request, "predictor.html", {
+    dueno, chat = puede_gestionar(request), settings.CHAT_ABIERTO
+    r = render(request, "predictor.html", {
+        # En la pagina publica no hay chat: ni se menciona.
+        "chat": chat or not settings.SOLO_LECTURA, "compartido": chat,
         "opciones": {
             "estaciones": estaciones,
             "consolas": [{"id": c.pk, "nombre": c.nombre} for c in
                          ConsolaAmbient.objects.filter(
                              activa=True, estacion__isnull=False)],
             "max_consolas": MAX_CONSOLAS, "max_pregunta": MAX_PREGUNTA,
-            "ia": puede_gestionar(request), "clave": bool(ia.clave()),
-            "nvidia": bool(ia.clave("NVIDIA_API_KEY"))},
+            "ia": dueno or chat, "clave": bool(ia.clave()),
+            "nvidia": dueno and bool(ia.clave("NVIDIA_API_KEY"))},
         "version_estaticos": version_estaticos()})
+    if chat and not request.get_signed_cookie(COOKIE, default=""):
+        r.set_signed_cookie(COOKIE, secrets.token_hex(16), max_age=30 * 86400,
+                            httponly=True, secure=True, samesite="Lax")
+    return r

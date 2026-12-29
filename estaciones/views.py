@@ -14,7 +14,7 @@ import logging
 import math
 from datetime import date, timedelta
 
-from django.db import OperationalError
+from django.db import DatabaseError
 from django.db.models import (Avg, CharField, Count, Max, Min, Sum)
 from django.db.models.expressions import RawSQL
 from django.http import JsonResponse
@@ -694,7 +694,7 @@ def _resumenes_al_dia(estacion):
     try:
         resumen.actualizar(estacion)
         return True
-    except OperationalError as exc:
+    except DatabaseError as exc:
         log.warning("resumenes diarios no disponibles: %s", exc)
         return False
 

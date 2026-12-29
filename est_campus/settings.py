@@ -56,6 +56,9 @@ EN_VERCEL = bool(os.environ.get('VERCEL'))
 EN_TUNEL = os.environ.get('ESTCAMPUS_TUNEL') == '1'
 SOLO_LECTURA = EN_VERCEL or EN_TUNEL
 DEBUG = not SOLO_LECTURA
+# Con compartir_en_vivo.ps1 -Chat, quien tenga el enlace puede preguntarle a la
+# IA. Lo unico que se puede escribir entonces es el chat (estaciones/apps.py).
+CHAT_ABIERTO = EN_TUNEL and os.environ.get('ESTCAMPUS_CHAT') == '1'
 
 # En desarrollo solo se acepta localhost. Para el demo en red local se puede
 # anadir la IP del equipo con la variable de entorno ALLOWED_HOSTS, por ejemplo:
@@ -151,7 +154,8 @@ DATABASES = {
             # fallar con "database is locked" mientras el endpoint recibe datos.
             'timeout': 10,
             # SQLite rechaza cualquier escritura en esta conexion.
-            **({'init_command': 'PRAGMA query_only=1'} if SOLO_LECTURA else {}),
+            **({'init_command': 'PRAGMA query_only=1'}
+               if SOLO_LECTURA and not CHAT_ABIERTO else {}),
         },
     }
 }
@@ -202,6 +206,9 @@ WHITENOISE_USE_FINDERS = DEBUG or EN_TUNEL
 if EN_VERCEL:
     # Formularios (admin/login) del demo publico.
     CSRF_TRUSTED_ORIGINS = ['https://*.vercel.app']
+if EN_TUNEL:
+    CSRF_TRUSTED_ORIGINS = ['https://*.trycloudflare.com']
+    CSRF_COOKIE_SECURE = SESSION_COOKIE_SECURE = True
 
 
 # Email

@@ -48,6 +48,7 @@ SILENCIO_NVIDIA_S = 12      # sus modelos llenos no avisan: se quedan callados
 PIENSAN = ("z-ai/", "recursive/")   # se les pide pensar poco, para ir rapido
 SILENCIO_S = 30             # sin recibir nada: se da por caido
 TIEMPO_S = 150              # limite de toda la respuesta
+LATIDO_S = 10
 RONDA_S = 4                 # cada cuanto se vuelve a los rapidos llenos
 TURNOS = 4                  # preguntas anteriores que recuerda
 
@@ -89,7 +90,7 @@ def _ajustes():
 
 
 def clave(nombre="OPENROUTER_API_KEY"):
-    if settings.SOLO_LECTURA:
+    if settings.SOLO_LECTURA and not settings.CHAT_ABIERTO:
         return ""
     return os.environ.get(nombre, "").strip() or _ajustes().get(nombre, "")
 
@@ -172,7 +173,8 @@ def _fatal(exc, modelo):
 
 def conversar(mensajes, nvidia=False):
     """
-    Entrega (texto acumulado, modelo). Lanza SinIA si no se pudo.
+    Entrega (texto acumulado, modelo), o None cada tanto mientras espera (sin
+    eso, el tunel cortaria la conexion). Lanza SinIA si no se pudo.
 
     Primero se prueban los rapidos. Si estan llenos, empieza a pensar un lento
     y mientras tanto se vuelve a los rapidos cada pocos segundos: contesta el
@@ -247,10 +249,13 @@ def conversar(mensajes, nvidia=False):
     try:
         while fuera < len(hilos):
             try:
-                que, modelo, dato = cola.get(
-                    timeout=max(0, limite - time.monotonic()))
+                que, modelo, dato = cola.get(timeout=min(
+                    LATIDO_S, max(0, limite - time.monotonic())))
             except queue.Empty:
-                break
+                if time.monotonic() >= limite:
+                    break
+                yield None              # sigue vivo
+                continue
             if que == "texto" and gana in (None, modelo):
                 gana = modelo
                 yield dato
