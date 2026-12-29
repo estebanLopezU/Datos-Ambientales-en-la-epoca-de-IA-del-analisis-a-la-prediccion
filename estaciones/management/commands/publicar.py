@@ -134,12 +134,14 @@ class Command(BaseCommand):
         self._decir("Publicando en Vercel...")
         try:
             r = subprocess.run(
-                [vercel, "deploy", "--prod", "--yes"], cwd=settings.BASE_DIR,
+                # Comprimido: la copia pasa de 100 MB, el maximo por archivo.
+                [vercel, "deploy", "--prod", "--yes", "--archive=tgz"],
+                cwd=settings.BASE_DIR,
                 capture_output=True, text=True, encoding="utf-8",
                 errors="replace", stdin=subprocess.DEVNULL, timeout=900)
             if r.returncode != 0:
                 raise CommandError("Vercel no publico:\n"
-                                   + (r.stderr or r.stdout)[-1500:])
+                                   + f"{r.stderr}\n{r.stdout}"[-1500:])
         except BaseException:
             # No quedo publicada: la proxima revision debe volver a intentar.
             if antes is None:
